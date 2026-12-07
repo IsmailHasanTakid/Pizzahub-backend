@@ -5,7 +5,8 @@ import "dotenv/config";
 
 import verifyToken from "./middleware/verifyToken.js";
 import connectDB from "./config/db.js";
-
+import menuRoutes from "./routes/menuRoutes.js";
+import errorHandler from "./middleware/errorHandler.js";
 const app = express();
 
 // Middleware
@@ -15,6 +16,7 @@ app.use(cors({
 }));
 
 app.use(express.json());
+app.use("/api/menu", menuRoutes);
 
 // Test Route
 app.get("/", (req, res) => {
@@ -43,5 +45,7 @@ const startServer = async () => {
         process.exit(1);
     }
 };
+app.use(errorHandler);
 
+startServer();
 startServer();
