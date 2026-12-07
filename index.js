@@ -1,22 +1,47 @@
 
-const express = require("express");
-const cors = require("cors");
-require("dotenv").config();
+import express from "express";
+import cors from "cors";
+import "dotenv/config";
+
+import verifyToken from "./middleware/verifyToken.js";
+import connectDB from "./config/db.js";
 
 const app = express();
 
 // Middleware
-app.use(cors());
+app.use(cors({
+    origin: process.env.CLIENT_URL,
+    credentials: true,
+}));
+
 app.use(express.json());
 
 // Test Route
 app.get("/", (req, res) => {
     res.send("PizzaHub Backend is Running!");
 });
-
-// Server
-const PORT = process.env.PORT || 5000;
-
-app.listen(PORT, () => {
-    console.log(`PizzaHub Server running on port ${PORT}`);
+app.get("/api/protected", verifyToken, (req, res) => {
+    res.status(200).json({
+        success: true,
+        message: "JWT Verification Successful!",
+        user: req.user,
+    });
 });
+// Start Server
+const startServer = async () => {
+    try {
+        await connectDB();
+
+        const PORT = process.env.PORT || 5000;
+
+        app.listen(PORT, () => {
+            console.log(`PizzaHub Server running on port ${PORT}`);
+        });
+
+    } catch (error) {
+        console.error("Server Startup Failed:", error);
+        process.exit(1);
+    }
+};
+
+startServer();
