@@ -22,13 +22,22 @@ const verifyToken = async (req, res, next) => {
 
     try {
         // Verify JWT Signature and Expiration
+
         const { payload } = await jwtVerify(token, JWKS, {
             issuer: process.env.CLIENT_URL,
         });
 
-        req.user = payload;
+        // Check whether the user is blocked
+        if (payload.isBlocked === true) {
+            return res.status(403).json({
+                success: false,
+                message: "Your account has been blocked.",
+            });
+        }
 
+        req.user = payload;
         next();
+
 
     } catch (error) {
         console.error("JWT Verification Failed:", error.message);

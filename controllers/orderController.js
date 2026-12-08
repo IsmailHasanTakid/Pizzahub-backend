@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import connectDB from "../config/db.js";
 
+
 const createOrder = async (req, res) => {
     try {
         const customerId = req.user.sub;
@@ -15,16 +16,35 @@ const createOrder = async (req, res) => {
             });
         }
 
-        // Validate delivery information
+        // Prevent excessively large orders
+        if (items.length > 50) {
+            return res.status(400).json({
+                success: false,
+                message: "You cannot order more than 50 different items.",
+            });
+        }
+
+        // Validate delivery address
         if (
             typeof deliveryAddress !== "string" ||
             !deliveryAddress.trim() ||
-            typeof phone !== "string" ||
-            !phone.trim()
+            deliveryAddress.trim().length < 5 ||
+            deliveryAddress.trim().length > 300
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Delivery address and phone are required.",
+                message: "Please provide a valid delivery address (5-300 characters).",
+            });
+        }
+
+        // Validate phone number
+        if (
+            typeof phone !== "string" ||
+            !/^[0-9+\-\s()]{7,20}$/.test(phone.trim())
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid phone number.",
             });
         }
 
@@ -32,9 +52,22 @@ const createOrder = async (req, res) => {
         const seenIds = new Set();
 
         for (const item of items) {
+            // Ensure each item is a valid object
             if (
-                !item.menuItemId ||
-                !ObjectId.isValid(item.menuItemId) ||
+                !item ||
+                typeof item !== "object" ||
+                Array.isArray(item)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid order item.",
+                });
+            }
+
+            // Validate menu item ID and quantity
+            if (
+                typeof item.menuItemId !== "string" ||
+                !/^[0-9a-fA-F]{24}$/.test(item.menuItemId) ||
                 !Number.isInteger(item.quantity) ||
                 item.quantity < 1 ||
                 item.quantity > 20
@@ -45,23 +78,27 @@ const createOrder = async (req, res) => {
                 });
             }
 
-            if (seenIds.has(item.menuItemId)) {
+            // Prevent duplicate menu items
+            const normalizedId = item.menuItemId.toLowerCase();
+
+            if (seenIds.has(normalizedId)) {
                 return res.status(400).json({
                     success: false,
                     message: "Duplicate menu items are not allowed.",
                 });
             }
 
-            seenIds.add(item.menuItemId);
+            seenIds.add(normalizedId);
         }
 
         const db = await connectDB();
 
+        // Convert IDs into MongoDB ObjectIds
         const menuItemIds = items.map(
             item => new ObjectId(item.menuItemId)
         );
 
-        // Fetch actual menu items from database
+        // Fetch actual available menu items from database
         const menuItems = await db.collection("menuItems")
             .find({
                 _id: { $in: menuItemIds },
@@ -76,10 +113,28 @@ const createOrder = async (req, res) => {
             });
         }
 
+        // Validate database menu item data
+        for (const menuItem of menuItems) {
+            if (
+                typeof menuItem.name !== "string" ||
+                !menuItem.name.trim() ||
+                typeof menuItem.price !== "number" ||
+                !Number.isFinite(menuItem.price) ||
+                menuItem.price <= 0 ||
+                typeof menuItem.vendorId !== "string" ||
+                !menuItem.vendorId
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid menu item data.",
+                });
+            }
+        }
+
         // One order can contain items from only one vendor
-        const vendorIds = [...new Set(
-            menuItems.map(item => item.vendorId)
-        )];
+        const vendorIds = [
+            ...new Set(menuItems.map(item => item.vendorId))
+        ];
 
         if (vendorIds.length !== 1) {
             return res.status(400).json({
@@ -88,10 +143,11 @@ const createOrder = async (req, res) => {
             });
         }
 
-        // Create order items using database prices
+        // Create order items using actual database prices
         const orderItems = items.map(cartItem => {
             const menuItem = menuItems.find(
-                item => item._id.toString() === cartItem.menuItemId
+                item =>
+                    item._id.toString() === cartItem.menuItemId.toLowerCase()
             );
 
             return {
@@ -100,7 +156,7 @@ const createOrder = async (req, res) => {
                 name: menuItem.name,
                 price: menuItem.price,
                 quantity: cartItem.quantity,
-                imageUrl: menuItem.imageUrl,
+                imageUrl: menuItem.imageUrl || "",
             };
         });
 
@@ -110,6 +166,15 @@ const createOrder = async (req, res) => {
             0
         );
 
+        // Validate calculated amount
+        if (!Number.isFinite(subtotal) || subtotal <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order total.",
+            });
+        }
+
+        // Create order document
         const order = {
             customerId,
             vendorId: vendorIds[0],
@@ -143,6 +208,7 @@ const createOrder = async (req, res) => {
         });
     }
 };
+
 
 const getMyOrders = async (req, res) => {
     try {
@@ -194,6 +260,126 @@ const getMyOrders = async (req, res) => {
     }
 };
 
+const getSingleCustomerOrder = async (req, res) => {
+    try {
+        const customerId = req.user.sub;
+        const { id } = req.params;
+
+        // Validate order ID
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order ID.",
+            });
+        }
+
+        const db = await connectDB();
+
+        // Find order belonging to the logged-in customer
+        const order = await db.collection("orders").findOne({
+            _id: new ObjectId(id),
+            customerId,
+        });
+
+        if (!order) {
+            return res.status(404).json({
+                success: false,
+                message: "Order not found.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Order details retrieved successfully.",
+            data: order,
+        });
+
+    } catch (error) {
+        console.error("Get Single Customer Order Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve order details.",
+        });
+    }
+};
+
+
+
+const cancelCustomerOrder = async (req, res) => {
+    try {
+        const customerId = req.user.sub;
+        const { id } = req.params;
+
+        // Validate order ID
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order ID.",
+            });
+        }
+
+        const db = await connectDB();
+
+        // Find order belonging to the customer
+        const order = await db.collection("orders").findOne({
+            _id: new ObjectId(id),
+            customerId,
+        });
+
+        if (!order) {
+            return res.status(404).json({
+                success: false,
+                message: "Order not found.",
+            });
+        }
+
+        // Only pending orders can be cancelled by customers
+        if (order.status !== "pending") {
+            return res.status(400).json({
+                success: false,
+                message: "Only pending orders can be cancelled.",
+            });
+        }
+
+        // Update order status
+        const result = await db.collection("orders").updateOne(
+            {
+                _id: new ObjectId(id),
+                customerId,
+                status: "pending",
+            },
+            {
+                $set: {
+                    status: "cancelled",
+                    updatedAt: new Date(),
+                },
+            }
+        );
+
+        if (result.modifiedCount === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Order could not be cancelled. Please try again.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Order cancelled successfully.",
+        });
+
+    } catch (error) {
+        console.error("Cancel Customer Order Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to cancel order.",
+        });
+    }
+};
+
+
 const getVendorOrders = async (req, res) => {
     try {
         const vendorId = req.user.sub;
@@ -244,6 +430,7 @@ const getVendorOrders = async (req, res) => {
     }
 };
 
+
 const updateOrderStatus = async (req, res) => {
     try {
         const vendorId = req.user.sub;
@@ -251,7 +438,10 @@ const updateOrderStatus = async (req, res) => {
         const { status } = req.body;
 
         // Validate order ID
-        if (!ObjectId.isValid(id)) {
+        if (
+            typeof id !== "string" ||
+            !/^[0-9a-fA-F]{24}$/.test(id)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid order ID.",
@@ -268,11 +458,27 @@ const updateOrderStatus = async (req, res) => {
             cancelled: [],
         };
 
+        // Validate requested status
+        if (
+            typeof status !== "string" ||
+            !Object.values(statusTransitions)
+                .flat()
+                .includes(status)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order status.",
+            });
+        }
+
         const db = await connectDB();
+        const orderCollection = db.collection("orders");
+
+        const orderId = new ObjectId(id);
 
         // Find order belonging to this vendor
-        const order = await db.collection("orders").findOne({
-            _id: new ObjectId(id),
+        const order = await orderCollection.findOne({
+            _id: orderId,
             vendorId,
         });
 
@@ -293,11 +499,12 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        // Update order status
-        await db.collection("orders").updateOne(
+        // Atomic update: previous status must still match
+        const result = await orderCollection.updateOne(
             {
-                _id: new ObjectId(id),
+                _id: orderId,
                 vendorId,
+                status: order.status,
             },
             {
                 $set: {
@@ -307,8 +514,17 @@ const updateOrderStatus = async (req, res) => {
             }
         );
 
-        const updatedOrder = await db.collection("orders").findOne({
-            _id: new ObjectId(id),
+        // Detect concurrent modification
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "Order status was changed by another request. Please refresh and try again.",
+            });
+        }
+
+        // Get updated order
+        const updatedOrder = await orderCollection.findOne({
+            _id: orderId,
             vendorId,
         });
 
@@ -329,4 +545,14 @@ const updateOrderStatus = async (req, res) => {
 };
 
 
-export { createOrder, getMyOrders, getVendorOrders, updateOrderStatus };
+
+export {
+    createOrder,
+    getMyOrders,
+    getSingleCustomerOrder,
+    cancelCustomerOrder,
+    getVendorOrders,
+    updateOrderStatus,
+
+
+};
