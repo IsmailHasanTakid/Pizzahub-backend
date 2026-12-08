@@ -10,6 +10,13 @@ import errorHandler from "./middleware/errorHandler.js";
 import publicMenuRoutes from "./routes/publicMenuRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import vendorOrderRoutes from "./routes/vendorOrderRoutes.js";
+import adminRoutes from "./routes/adminRoutes.js";
+
+
+
+
+
+
 const app = express();
 
 // Middleware
@@ -23,6 +30,7 @@ app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/vendor/orders", vendorOrderRoutes);
+app.use("/api/admin", adminRoutes);
 // Test Route
 app.get("/", (req, res) => {
     res.send("PizzaHub Backend is Running!");
