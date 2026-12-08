@@ -22,6 +22,7 @@ import {
     getOrderStatusHistory,
     getRecentOrders,
     getRecentUsers,
+    getAdminActivityLogs,
 } from "../controllers/adminController.js";
 
 const router = express.Router();
@@ -52,6 +53,8 @@ router.patch("/menu-items/:id/restore", restoreMenuItem);
 // Get all users
 router.get("/users", getAllUsers);
 
+
+router.get("/activity-logs", getAdminActivityLogs);
 // Get single user
 router.get("/users/:id", getSingleUser);
 

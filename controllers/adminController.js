@@ -1197,3 +1197,99 @@ export const getRecentUsers = async (req, res) => {
         });
     }
 };
+
+export const getAdminActivityLogs = async (req, res) => {
+    try {
+        const db = await connectDB();
+        const collection = db.collection("adminLogs");
+
+        // Pagination
+        const page = Number(req.query.page) || 1;
+        const limit = Number(req.query.limit) || 10;
+
+        if (
+            !Number.isInteger(page) ||
+            !Number.isInteger(limit) ||
+            page < 1 ||
+            limit < 1 ||
+            limit > 100
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination parameters.",
+            });
+        }
+
+        const skip = (page - 1) * limit;
+
+        // Build filter
+        const filter = {};
+
+        const allowedActions = [
+            "USER_BLOCKED",
+            "USER_UNBLOCKED",
+            "MENU_HIDDEN",
+            "MENU_RESTORED",
+            "ORDER_STATUS_UPDATED",
+        ];
+
+        const { action, adminId } = req.query;
+
+        if (action) {
+            if (!allowedActions.includes(action)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid activity action.",
+                });
+            }
+
+            filter.action = action;
+        }
+
+        if (adminId) {
+            if (typeof adminId !== "string" || !adminId.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid admin ID.",
+                });
+            }
+
+            filter.adminId = adminId.trim();
+        }
+
+        // Fetch logs and total count
+        const [logs, totalLogs] = await Promise.all([
+            collection
+                .find(filter)
+                .sort({
+                    createdAt: -1,
+                    _id: -1,
+                })
+                .skip(skip)
+                .limit(limit)
+                .toArray(),
+
+            collection.countDocuments(filter),
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            message: "Admin activity logs fetched successfully.",
+            data: logs,
+            pagination: {
+                totalLogs,
+                currentPage: page,
+                limit,
+                totalPages: Math.ceil(totalLogs / limit),
+            },
+        });
+
+    } catch (error) {
+        console.error("Get Admin Activity Logs Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch admin activity logs.",
+        });
+    }
+};
