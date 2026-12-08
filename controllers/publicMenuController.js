@@ -22,6 +22,7 @@ const getPublicMenuItems = async (req, res) => {
         // Only show available menu items
         const filter = {
             available: true,
+            isAdminHidden: { $ne: true },
         };
 
         // Category filtering
@@ -111,6 +112,7 @@ const getPublicMenuItemById = async (req, res) => {
             {
                 _id: new ObjectId(id),
                 available: true,
+                isAdminHidden: { $ne: true },
             },
             {
                 projection: {
@@ -148,7 +150,10 @@ const getPublicMenuCategories = async (req, res) => {
 
         const categories = await db.collection("menuItems").distinct(
             "category",
-            { available: true }
+            {
+                available: true,
+                isAdminHidden: { $ne: true },
+            }
         );
 
         const sortedCategories = categories

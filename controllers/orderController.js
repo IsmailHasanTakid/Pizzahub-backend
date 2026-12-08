@@ -98,11 +98,12 @@ const createOrder = async (req, res) => {
             item => new ObjectId(item.menuItemId)
         );
 
-        // Fetch actual available menu items from database
+        // Fetch available and admin-approved menu items
         const menuItems = await db.collection("menuItems")
             .find({
                 _id: { $in: menuItemIds },
                 available: true,
+                isAdminHidden: { $ne: true },
             })
             .toArray();
 
@@ -306,6 +307,7 @@ const getSingleCustomerOrder = async (req, res) => {
 
 
 
+
 const cancelCustomerOrder = async (req, res) => {
     try {
         const customerId = req.user.sub;
@@ -320,10 +322,12 @@ const cancelCustomerOrder = async (req, res) => {
         }
 
         const db = await connectDB();
+        const collection = db.collection("orders");
+        const orderId = new ObjectId(id);
 
         // Find order belonging to the customer
-        const order = await db.collection("orders").findOne({
-            _id: new ObjectId(id),
+        const order = await collection.findOne({
+            _id: orderId,
             customerId,
         });
 
@@ -342,25 +346,39 @@ const cancelCustomerOrder = async (req, res) => {
             });
         }
 
-        // Update order status
-        const result = await db.collection("orders").updateOne(
+        const now = new Date();
+
+        // Create audit history entry
+        const historyEntry = {
+            previousStatus: order.status,
+            newStatus: "cancelled",
+            changedBy: customerId,
+            changedByRole: "customer",
+            changedAt: now,
+        };
+
+        // Update order status and save history atomically
+        const result = await collection.updateOne(
             {
-                _id: new ObjectId(id),
+                _id: orderId,
                 customerId,
                 status: "pending",
             },
             {
                 $set: {
                     status: "cancelled",
-                    updatedAt: new Date(),
+                    updatedAt: now,
+                },
+                $push: {
+                    statusHistory: historyEntry,
                 },
             }
         );
 
         if (result.modifiedCount === 0) {
-            return res.status(400).json({
+            return res.status(409).json({
                 success: false,
-                message: "Order could not be cancelled. Please try again.",
+                message: "Order could not be cancelled. Please refresh and try again.",
             });
         }
 
@@ -378,6 +396,9 @@ const cancelCustomerOrder = async (req, res) => {
         });
     }
 };
+
+
+
 
 
 const getVendorOrders = async (req, res) => {
@@ -498,7 +519,15 @@ const updateOrderStatus = async (req, res) => {
                 message: `Cannot change order status from ${order.status} to ${status}.`,
             });
         }
+        const now = new Date();
 
+        const historyEntry = {
+            previousStatus: order.status,
+            newStatus: status,
+            changedBy: vendorId,
+            changedByRole: "vendor",
+            changedAt: now,
+        };
         // Atomic update: previous status must still match
         const result = await orderCollection.updateOne(
             {
@@ -509,7 +538,10 @@ const updateOrderStatus = async (req, res) => {
             {
                 $set: {
                     status,
-                    updatedAt: new Date(),
+                    updatedAt: now,
+                },
+                $push: {
+                    statusHistory: historyEntry,
                 },
             }
         );
@@ -544,7 +576,129 @@ const updateOrderStatus = async (req, res) => {
     }
 };
 
+// Update Order Status with Audit History (Admin Only)
 
+export const updateAdminOrderStatus = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { status } = req.body;
+
+        // Validate order ID
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order ID.",
+            });
+        }
+
+        const allowedStatuses = [
+            "pending",
+            "confirmed",
+            "preparing",
+            "out_for_delivery",
+            "delivered",
+            "cancelled",
+        ];
+
+        if (
+            typeof status !== "string" ||
+            !allowedStatuses.includes(status)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order status.",
+            });
+        }
+
+        const db = await connectDB();
+        const collection = db.collection("orders");
+        const orderId = new ObjectId(id);
+
+        // Find order
+        const order = await collection.findOne({
+            _id: orderId,
+        });
+
+        if (!order) {
+            return res.status(404).json({
+                success: false,
+                message: "Order not found.",
+            });
+        }
+
+        if (order.status === status) {
+            return res.status(400).json({
+                success: false,
+                message: "Order already has this status.",
+            });
+        }
+
+        const now = new Date();
+
+        // Create status history entry
+        const historyEntry = {
+            previousStatus: order.status,
+            newStatus: status,
+            changedBy: req.user.sub,
+            changedByRole: "admin",
+            changedAt: now,
+        };
+
+        // Update order status
+        const result = await collection.updateOne(
+            {
+                _id: orderId,
+                status: order.status,
+            },
+            {
+                $set: {
+                    status,
+                    updatedAt: now,
+                    adminStatusUpdatedBy: req.user.sub,
+                    adminStatusUpdatedAt: now,
+                },
+                $push: {
+                    statusHistory: historyEntry,
+                },
+            }
+        );
+
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "Order status was changed by another request. Please refresh and try again.",
+            });
+        }
+
+        // Save admin activity log
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "ORDER_STATUS_UPDATED",
+            targetId: orderId,
+            targetType: "order",
+            description: `Admin changed order status from ${order.status} to ${status}.`,
+            createdAt: now,
+        });
+
+        const updatedOrder = await collection.findOne({
+            _id: orderId,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Order status updated successfully.",
+            data: updatedOrder,
+        });
+
+    } catch (error) {
+        console.error("Admin Update Order Status Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to update order status.",
+        });
+    }
+};
 
 export {
     createOrder,

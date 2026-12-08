@@ -281,7 +281,6 @@ const updateMenuItem = async (req, res) => {
             }
 
             updates.name = name.trim();
-            updates.name = name.trim();
         }
 
         if (description !== undefined) {
@@ -441,7 +440,12 @@ const deleteMenuItem = async (req, res) => {
                 message: "Menu item not found.",
             });
         }
-
+        if (item.isAdminHidden === true) {
+            return res.status(403).json({
+                success: false,
+                message: "This menu item is restricted by admin and cannot be deleted.",
+            });
+        }
         await collection.deleteOne({
             _id: new ObjectId(id),
             vendorId,

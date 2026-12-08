@@ -15,6 +15,13 @@ import {
     getOrderStats,
     getAllMenuItems,
     getSingleMenuItem,
+    hideMenuItem,
+    restoreMenuItem,
+    getMenuStats,
+    updateAdminOrderStatus,
+    getOrderStatusHistory,
+    getRecentOrders,
+    getRecentUsers,
 } from "../controllers/adminController.js";
 
 const router = express.Router();
@@ -25,17 +32,23 @@ router.use(verifyRole("admin"));
 
 // Dashboard Statistics
 router.get("/stats", getAdminStats);
-
+router.get("/recent-users", getRecentUsers);
+router.get("/recent-orders", getRecentOrders);
 // Order Statistics
 router.get("/orders/stats", getOrderStats);
 // Order Management
 router.get("/orders", getAllOrders);
+
+router.get("/orders/:id/status-history", getOrderStatusHistory);
 // Get Single Order
 router.get("/orders/:id", getSingleOrder);
-// Menu Management
+router.patch("/orders/:id/status", updateAdminOrderStatus);
+router.get("/menu-items/stats", getMenuStats);
 router.get("/menu-items", getAllMenuItems);
-
 router.get("/menu-items/:id", getSingleMenuItem);
+
+router.patch("/menu-items/:id/hide", hideMenuItem);
+router.patch("/menu-items/:id/restore", restoreMenuItem);
 // Get all users
 router.get("/users", getAllUsers);
 

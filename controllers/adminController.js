@@ -116,12 +116,13 @@ export const getAllUsers = async (req, res) => {
     }
 };
 // Block a user (Admin only)
+
 export const blockUser = async (req, res) => {
     try {
         const { id } = req.params;
 
         // Validate user ID
-        if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+        if (!ObjectId.isValid(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid user ID.",
@@ -129,7 +130,6 @@ export const blockUser = async (req, res) => {
         }
 
         const db = await connectDB();
-
         const userId = new ObjectId(id);
 
         // Find target user
@@ -160,8 +160,10 @@ export const blockUser = async (req, res) => {
             });
         }
 
+        const now = new Date();
+
         // Block user
-        await db.collection("user").updateOne(
+        const result = await db.collection("user").updateOne(
             {
                 _id: userId,
                 role: { $in: ["customer", "vendor"] },
@@ -170,10 +172,27 @@ export const blockUser = async (req, res) => {
             {
                 $set: {
                     isBlocked: true,
-                    updatedAt: new Date(),
+                    updatedAt: now,
                 },
             }
         );
+
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "User status changed. Please refresh and try again.",
+            });
+        }
+
+        // Save admin activity log
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "USER_BLOCKED",
+            targetId: userId,
+            targetType: "user",
+            description: `Admin blocked ${user.email}.`,
+            createdAt: now,
+        });
 
         return res.status(200).json({
             success: true,
@@ -192,12 +211,13 @@ export const blockUser = async (req, res) => {
 
 
 // Unblock a user (Admin only)
+
 export const unblockUser = async (req, res) => {
     try {
         const { id } = req.params;
 
         // Validate user ID
-        if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+        if (!ObjectId.isValid(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid user ID.",
@@ -205,7 +225,6 @@ export const unblockUser = async (req, res) => {
         }
 
         const db = await connectDB();
-
         const userId = new ObjectId(id);
 
         // Find target user
@@ -236,8 +255,10 @@ export const unblockUser = async (req, res) => {
             });
         }
 
+        const now = new Date();
+
         // Unblock user
-        await db.collection("user").updateOne(
+        const result = await db.collection("user").updateOne(
             {
                 _id: userId,
                 role: { $in: ["customer", "vendor"] },
@@ -246,10 +267,27 @@ export const unblockUser = async (req, res) => {
             {
                 $set: {
                     isBlocked: false,
-                    updatedAt: new Date(),
+                    updatedAt: now,
                 },
             }
         );
+
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "User status changed. Please refresh and try again.",
+            });
+        }
+
+        // Save admin activity log
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "USER_UNBLOCKED",
+            targetId: userId,
+            targetType: "user",
+            description: `Admin unblocked ${user.email}.`,
+            createdAt: now,
+        });
 
         return res.status(200).json({
             success: true,
@@ -265,13 +303,18 @@ export const unblockUser = async (req, res) => {
         });
     }
 };
+
+
+
+
 // Get single user (Admin only)
+
 export const getSingleUser = async (req, res) => {
     try {
         const { id } = req.params;
 
         // Validate user ID
-        if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+        if (!ObjectId.isValid(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid user ID.",
@@ -279,11 +322,12 @@ export const getSingleUser = async (req, res) => {
         }
 
         const db = await connectDB();
+        const userId = new ObjectId(id);
 
         // Find user by ID
         const user = await db.collection("user").findOne(
             {
-                _id: new ObjectId(id),
+                _id: userId,
             },
             {
                 projection: {
@@ -310,10 +354,27 @@ export const getSingleUser = async (req, res) => {
             });
         }
 
+        // Get user activity statistics
+        const [totalOrders, totalMenuItems] = await Promise.all([
+            db.collection("orders").countDocuments({
+                customerId: id,
+            }),
+
+            db.collection("menuItems").countDocuments({
+                vendorId: id,
+            }),
+        ]);
+
         return res.status(200).json({
             success: true,
-            message: "User fetched successfully.",
-            data: user,
+            message: "User details fetched successfully.",
+            data: {
+                ...user,
+                activity: {
+                    totalOrders,
+                    totalMenuItems,
+                },
+            },
         });
 
     } catch (error) {
@@ -321,12 +382,14 @@ export const getSingleUser = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to fetch user.",
+            message: "Failed to fetch user details.",
         });
     }
 };
 
+
 // Get Admin Dashboard Statistics
+
 export const getAdminStats = async (req, res) => {
     try {
         const db = await connectDB();
@@ -342,6 +405,7 @@ export const getAdminStats = async (req, res) => {
             totalVendors,
             totalAdmins,
             totalBlockedUsers,
+            totalActiveUsers,
         ] = await Promise.all([
             usersCollection.countDocuments(),
 
@@ -359,6 +423,10 @@ export const getAdminStats = async (req, res) => {
 
             usersCollection.countDocuments({
                 isBlocked: true,
+            }),
+
+            usersCollection.countDocuments({
+                isBlocked: { $ne: true },
             }),
         ]);
 
@@ -378,6 +446,7 @@ export const getAdminStats = async (req, res) => {
                     vendors: totalVendors,
                     admins: totalAdmins,
                     blocked: totalBlockedUsers,
+                    active: totalActiveUsers,
                 },
                 orders: {
                     total: totalOrders,
@@ -397,6 +466,7 @@ export const getAdminStats = async (req, res) => {
         });
     }
 };
+
 
 
 // Get All Orders with Pagination, Status Filter and Search (Admin Only)
@@ -501,12 +571,13 @@ export const getAllOrders = async (req, res) => {
 
 
 // Get Single Order Details (Admin Only)
+
 export const getSingleOrder = async (req, res) => {
     try {
         const { id } = req.params;
 
         // Validate Order ID
-        if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+        if (!ObjectId.isValid(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid order ID.",
@@ -527,10 +598,37 @@ export const getSingleOrder = async (req, res) => {
             });
         }
 
+        // Fetch customer and vendor information
+        const [customer, vendor] = await Promise.all([
+            db.collection("users").findOne(
+                { _id: order.customerId },
+                {
+                    projection: {
+                        name: 1,
+                        email: 1,
+                    },
+                }
+            ),
+
+            db.collection("users").findOne(
+                { _id: order.vendorId },
+                {
+                    projection: {
+                        name: 1,
+                        email: 1,
+                    },
+                }
+            ),
+        ]);
+
         return res.status(200).json({
             success: true,
-            message: "Order fetched successfully.",
-            data: order,
+            message: "Order details fetched successfully.",
+            data: {
+                ...order,
+                customer: customer || null,
+                vendor: vendor || null,
+            },
         });
 
     } catch (error) {
@@ -538,10 +636,11 @@ export const getSingleOrder = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to fetch order.",
+            message: "Failed to fetch order details.",
         });
     }
 };
+
 
 
 // Get Admin Order Statistics
@@ -611,8 +710,7 @@ export const getOrderStats = async (req, res) => {
     }
 };
 
-
-// Get All Menu Items with Pagination, Search and Vendor Filter
+// Get All Menu Items with Pagination, Search, Vendor and Visibility Filter
 export const getAllMenuItems = async (req, res) => {
     try {
         const db = await connectDB();
@@ -621,6 +719,7 @@ export const getAllMenuItems = async (req, res) => {
         const limit = Number(req.query.limit) || 10;
         const search = (req.query.search || "").trim();
         const vendorId = req.query.vendorId;
+        const visibility = req.query.visibility;
 
         // Validate pagination
         if (
@@ -644,7 +743,17 @@ export const getAllMenuItems = async (req, res) => {
             });
         }
 
-        // Create filter
+        // Validate visibility filter
+        if (
+            visibility &&
+            !["visible", "hidden"].includes(visibility)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu visibility filter.",
+            });
+        }
+
         const filter = {};
 
         // Search by menu item name
@@ -655,24 +764,30 @@ export const getAllMenuItems = async (req, res) => {
             };
         }
 
-        // Filter by Vendor ID
+        // Filter by vendor
         if (vendorId) {
             filter.vendorId = vendorId;
         }
 
+        // Filter by admin visibility
+        if (visibility === "hidden") {
+            filter.isAdminHidden = true;
+        } else if (visibility === "visible") {
+            filter.isAdminHidden = { $ne: true };
+        }
+
         const skip = (page - 1) * limit;
 
-        // Fetch menu items
-        const menuItems = await db.collection("menuItems")
+        const collection = db.collection("menuItems");
+
+        const menuItems = await collection
             .find(filter)
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(limit)
             .toArray();
 
-        // Count filtered menu items
-        const totalMenuItems = await db.collection("menuItems")
-            .countDocuments(filter);
+        const totalMenuItems = await collection.countDocuments(filter);
 
         return res.status(200).json({
             success: true,
@@ -735,6 +850,350 @@ export const getSingleMenuItem = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to fetch menu item.",
+        });
+    }
+};
+// Hide Menu Item (Admin Only)
+
+export const hideMenuItem = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        const db = await connectDB();
+        const collection = db.collection("menuItems");
+        const menuItemId = new ObjectId(id);
+
+        // Find menu item
+        const item = await collection.findOne({
+            _id: menuItemId,
+        });
+
+        if (!item) {
+            return res.status(404).json({
+                success: false,
+                message: "Menu item not found.",
+            });
+        }
+
+        // Check if already hidden
+        if (item.isAdminHidden === true) {
+            return res.status(400).json({
+                success: false,
+                message: "Menu item is already hidden.",
+            });
+        }
+
+        const now = new Date();
+
+        // Hide menu item
+        const result = await collection.updateOne(
+            {
+                _id: menuItemId,
+                isAdminHidden: { $ne: true },
+            },
+            {
+                $set: {
+                    isAdminHidden: true,
+                    adminHiddenAt: now,
+                    adminHiddenBy: req.user.sub,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "Menu item status changed. Please refresh and try again.",
+            });
+        }
+
+        // Save admin activity log
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "MENU_HIDDEN",
+            targetId: menuItemId,
+            targetType: "menu_item",
+            description: `Admin hidden menu item: ${item.name}.`,
+            createdAt: now,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item hidden successfully.",
+        });
+
+    } catch (error) {
+        console.error("Hide Menu Item Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to hide menu item.",
+        });
+    }
+};
+
+// Restore Menu Item (Admin Only)
+
+export const restoreMenuItem = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        const db = await connectDB();
+        const collection = db.collection("menuItems");
+        const menuItemId = new ObjectId(id);
+
+        // Find menu item
+        const item = await collection.findOne({
+            _id: menuItemId,
+        });
+
+        if (!item) {
+            return res.status(404).json({
+                success: false,
+                message: "Menu item not found.",
+            });
+        }
+
+        // Check if already visible
+        if (item.isAdminHidden !== true) {
+            return res.status(400).json({
+                success: false,
+                message: "Menu item is already visible.",
+            });
+        }
+
+        const now = new Date();
+
+        // Restore menu item
+        const result = await collection.updateOne(
+            {
+                _id: menuItemId,
+                isAdminHidden: true,
+            },
+            {
+                $set: {
+                    isAdminHidden: false,
+                    adminHiddenAt: null,
+                    adminHiddenBy: null,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "Menu item status changed. Please refresh and try again.",
+            });
+        }
+
+        // Save admin activity log
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "MENU_RESTORED",
+            targetId: menuItemId,
+            targetType: "menu_item",
+            description: `Admin restored menu item: ${item.name}.`,
+            createdAt: now,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item restored successfully.",
+        });
+
+    } catch (error) {
+        console.error("Restore Menu Item Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to restore menu item.",
+        });
+    }
+};
+
+
+// Get Admin Menu Statistics
+export const getMenuStats = async (req, res) => {
+    try {
+        const db = await connectDB();
+        const collection = db.collection("menuItems");
+
+        const [
+            totalItems,
+            availableItems,
+            unavailableItems,
+            hiddenItems,
+        ] = await Promise.all([
+            collection.countDocuments(),
+
+            collection.countDocuments({
+                available: true,
+                isAdminHidden: { $ne: true },
+            }),
+
+            collection.countDocuments({
+                available: false,
+                isAdminHidden: { $ne: true },
+            }),
+
+            collection.countDocuments({
+                isAdminHidden: true,
+            }),
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu statistics fetched successfully.",
+            data: {
+                totalItems,
+                availableItems,
+                unavailableItems,
+                hiddenItems,
+            },
+        });
+
+    } catch (error) {
+        console.error("Get Menu Stats Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch menu statistics.",
+        });
+    }
+};
+
+
+export const getOrderStatusHistory = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        // Validate order ID
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order ID.",
+            });
+        }
+
+        const db = await connectDB();
+
+        // Find order
+        const order = await db.collection("orders").findOne(
+            { _id: new ObjectId(id) },
+            {
+                projection: {
+                    _id: 1,
+                    status: 1,
+                    statusHistory: 1,
+                },
+            }
+        );
+
+        if (!order) {
+            return res.status(404).json({
+                success: false,
+                message: "Order not found.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Order status history fetched successfully.",
+            data: {
+                orderId: order._id,
+                currentStatus: order.status,
+                statusHistory: order.statusHistory || [],
+            },
+        });
+
+    } catch (error) {
+        console.error("Get Order Status History Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch order status history.",
+        });
+    }
+};
+
+export const getRecentOrders = async (req, res) => {
+    try {
+        const db = await connectDB();
+
+        const limit = 5;
+
+        const orders = await db.collection("orders")
+            .find({})
+            .sort({ createdAt: -1 })
+            .limit(limit)
+            .toArray();
+
+        return res.status(200).json({
+            success: true,
+            message: "Recent orders fetched successfully.",
+            data: orders,
+        });
+
+    } catch (error) {
+        console.error("Get Recent Orders Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch recent orders.",
+        });
+    }
+};
+
+export const getRecentUsers = async (req, res) => {
+    try {
+        const db = await connectDB();
+
+        const users = await db.collection("user")
+            .find(
+                {},
+                {
+                    projection: {
+                        name: 1,
+                        email: 1,
+                        role: 1,
+                        isBlocked: 1,
+                        image: 1,
+                        createdAt: 1,
+                    },
+                }
+            )
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .toArray();
+
+        return res.status(200).json({
+            success: true,
+            message: "Recent users fetched successfully.",
+            data: users,
+        });
+
+    } catch (error) {
+        console.error("Get Recent Users Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch recent users.",
         });
     }
 };
