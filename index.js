@@ -7,6 +7,12 @@ import verifyToken from "./middleware/verifyToken.js";
 import connectDB from "./config/db.js";
 import menuRoutes from "./routes/menuRoutes.js";
 import errorHandler from "./middleware/errorHandler.js";
+import publicMenuRoutes from "./routes/publicMenuRoutes.js";
+
+
+
+
+
 const app = express();
 
 // Middleware
@@ -16,6 +22,7 @@ app.use(cors({
 }));
 
 app.use(express.json());
+app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
 
 // Test Route
