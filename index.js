@@ -8,11 +8,8 @@ import connectDB from "./config/db.js";
 import menuRoutes from "./routes/menuRoutes.js";
 import errorHandler from "./middleware/errorHandler.js";
 import publicMenuRoutes from "./routes/publicMenuRoutes.js";
-
-
-
-
-
+import orderRoutes from "./routes/orderRoutes.js";
+import vendorOrderRoutes from "./routes/vendorOrderRoutes.js";
 const app = express();
 
 // Middleware
@@ -24,7 +21,8 @@ app.use(cors({
 app.use(express.json());
 app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
-
+app.use("/api/orders", orderRoutes);
+app.use("/api/vendor/orders", vendorOrderRoutes);
 // Test Route
 app.get("/", (req, res) => {
     res.send("PizzaHub Backend is Running!");
@@ -55,4 +53,4 @@ const startServer = async () => {
 app.use(errorHandler);
 
 startServer();
-startServer();
+

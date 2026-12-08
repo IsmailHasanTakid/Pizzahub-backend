@@ -1,5 +1,6 @@
 
 import connectDB from "../config/db.js";
+import { ObjectId } from "mongodb";
 
 const getPublicMenuItems = async (req, res) => {
     try {
@@ -90,6 +91,88 @@ const getPublicMenuItems = async (req, res) => {
     }
 };
 
+
+const getPublicMenuItemById = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        // Validate MongoDB ObjectId
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        const db = await connectDB();
+
+        // Find only an available menu item
+        const item = await db.collection("menuItems").findOne(
+            {
+                _id: new ObjectId(id),
+                available: true,
+            },
+            {
+                projection: {
+                    vendorId: 0,
+                    imagePublicId: 0,
+                },
+            }
+        );
+
+        if (!item) {
+            return res.status(404).json({
+                success: false,
+                message: "Menu item not found.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item retrieved successfully.",
+            data: item,
+        });
+
+    } catch (error) {
+        console.error("Public Single Menu Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve menu item.",
+        });
+    }
+};
+const getPublicMenuCategories = async (req, res) => {
+    try {
+        const db = await connectDB();
+
+        const categories = await db.collection("menuItems").distinct(
+            "category",
+            { available: true }
+        );
+
+        const sortedCategories = categories
+            .filter(category => typeof category === "string" && category.trim())
+            .sort((a, b) => a.localeCompare(b));
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu categories retrieved successfully.",
+            data: sortedCategories,
+        });
+
+    } catch (error) {
+        console.error("Public Menu Categories Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve menu categories.",
+        });
+    }
+};
+
 export {
     getPublicMenuItems,
+    getPublicMenuItemById,
+    getPublicMenuCategories,
 };
