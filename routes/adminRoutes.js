@@ -15,53 +15,74 @@ import {
     getOrderStats,
     getAllMenuItems,
     getSingleMenuItem,
-    hideMenuItem,
-    restoreMenuItem,
+    approveMenuItem,
+    rejectMenuItem,
+    updateMenuItemStatus,
+    deleteAdminMenuItem,
     getMenuStats,
-    updateAdminOrderStatus,
     getOrderStatusHistory,
     getRecentOrders,
     getRecentUsers,
     getAdminActivityLogs,
 } from "../controllers/adminController.js";
-
+import { updateAdminOrderStatus } from "../controllers/orderController.js";
 const router = express.Router();
 
 // Protect all admin routes
 router.use(verifyToken);
 router.use(verifyRole("admin"));
 
-// Dashboard Statistics
+
+// ========================================
+// DASHBOARD
+// ========================================
+
 router.get("/stats", getAdminStats);
 router.get("/recent-users", getRecentUsers);
 router.get("/recent-orders", getRecentOrders);
-// Order Statistics
-router.get("/orders/stats", getOrderStats);
-// Order Management
-router.get("/orders", getAllOrders);
 
+
+// ========================================
+// ORDER MANAGEMENT
+// ========================================
+
+router.get("/orders/stats", getOrderStats);
+router.get("/orders", getAllOrders);
 router.get("/orders/:id/status-history", getOrderStatusHistory);
-// Get Single Order
 router.get("/orders/:id", getSingleOrder);
 router.patch("/orders/:id/status", updateAdminOrderStatus);
+
+
+// ========================================
+// MENU MANAGEMENT
+// ========================================
+
 router.get("/menu-items/stats", getMenuStats);
 router.get("/menu-items", getAllMenuItems);
 router.get("/menu-items/:id", getSingleMenuItem);
 
-router.patch("/menu-items/:id/hide", hideMenuItem);
-router.patch("/menu-items/:id/restore", restoreMenuItem);
-// Get all users
+router.patch("/menu-items/:id/approve", approveMenuItem);
+router.patch("/menu-items/:id/reject", rejectMenuItem);
+router.patch("/menu-items/:id/status", updateMenuItemStatus);
+router.delete("/menu-items/:id", deleteAdminMenuItem);
+
+
+// ========================================
+// USER MANAGEMENT
+// ========================================
+
 router.get("/users", getAllUsers);
-
-
-router.get("/activity-logs", getAdminActivityLogs);
-// Get single user
 router.get("/users/:id", getSingleUser);
 
-// Block user
 router.patch("/users/:id/block", blockUser);
-
-// Unblock user
 router.patch("/users/:id/unblock", unblockUser);
+
+
+// ========================================
+// ADMIN ACTIVITY LOGS
+// ========================================
+
+router.get("/activity-logs", getAdminActivityLogs);
+
 
 export default router;

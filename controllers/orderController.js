@@ -2,11 +2,18 @@ import { ObjectId } from "mongodb";
 import connectDB from "../config/db.js";
 
 
-const createOrder = async (req, res) => {
+
+export const createOrder = async (req, res) => {
     try {
         const customerId = req.user.sub;
 
-        const { items, deliveryAddress, phone } = req.body;
+        const {
+            items,
+            deliveryAddress,
+            deliveryDate,
+            message,
+            phone,
+        } = req.body;
 
         // Validate order items
         if (!Array.isArray(items) || items.length === 0) {
@@ -16,7 +23,6 @@ const createOrder = async (req, res) => {
             });
         }
 
-        // Prevent excessively large orders
         if (items.length > 50) {
             return res.status(400).json({
                 success: false,
@@ -27,13 +33,47 @@ const createOrder = async (req, res) => {
         // Validate delivery address
         if (
             typeof deliveryAddress !== "string" ||
-            !deliveryAddress.trim() ||
             deliveryAddress.trim().length < 5 ||
             deliveryAddress.trim().length > 300
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Please provide a valid delivery address (5-300 characters).",
+                message: "Please provide a valid delivery address.",
+            });
+        }
+
+        // Validate delivery date
+        if (
+            typeof deliveryDate !== "string" ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid delivery date.",
+            });
+        }
+
+        const parsedDate = new Date(`${deliveryDate}T00:00:00.000Z`);
+
+        if (
+            Number.isNaN(parsedDate.getTime()) ||
+            parsedDate.toISOString().slice(0, 10) !== deliveryDate ||
+            deliveryDate <= new Date().toISOString().slice(0, 10)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Delivery date must be a valid future date.",
+            });
+        }
+
+        // Validate message
+        if (
+            typeof message !== "string" ||
+            message.trim().length > 500
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Message must not exceed 500 characters.",
             });
         }
 
@@ -52,7 +92,6 @@ const createOrder = async (req, res) => {
         const seenIds = new Set();
 
         for (const item of items) {
-            // Ensure each item is a valid object
             if (
                 !item ||
                 typeof item !== "object" ||
@@ -64,7 +103,6 @@ const createOrder = async (req, res) => {
                 });
             }
 
-            // Validate menu item ID and quantity
             if (
                 typeof item.menuItemId !== "string" ||
                 !/^[0-9a-fA-F]{24}$/.test(item.menuItemId) ||
@@ -78,7 +116,6 @@ const createOrder = async (req, res) => {
                 });
             }
 
-            // Prevent duplicate menu items
             const normalizedId = item.menuItemId.toLowerCase();
 
             if (seenIds.has(normalizedId)) {
@@ -93,17 +130,15 @@ const createOrder = async (req, res) => {
 
         const db = await connectDB();
 
-        // Convert IDs into MongoDB ObjectIds
         const menuItemIds = items.map(
             item => new ObjectId(item.menuItemId)
         );
 
-        // Fetch available and admin-approved menu items
+        // Fetch only approved menu items
         const menuItems = await db.collection("menuItems")
             .find({
                 _id: { $in: menuItemIds },
-                available: true,
-                isAdminHidden: { $ne: true },
+                status: "approved",
             })
             .toArray();
 
@@ -114,11 +149,11 @@ const createOrder = async (req, res) => {
             });
         }
 
-        // Validate database menu item data
+        // Validate menu item data
         for (const menuItem of menuItems) {
             if (
-                typeof menuItem.name !== "string" ||
-                !menuItem.name.trim() ||
+                typeof menuItem.itemName !== "string" ||
+                !menuItem.itemName.trim() ||
                 typeof menuItem.price !== "number" ||
                 !Number.isFinite(menuItem.price) ||
                 menuItem.price <= 0 ||
@@ -134,7 +169,7 @@ const createOrder = async (req, res) => {
 
         // One order can contain items from only one vendor
         const vendorIds = [
-            ...new Set(menuItems.map(item => item.vendorId))
+            ...new Set(menuItems.map(item => item.vendorId)),
         ];
 
         if (vendorIds.length !== 1) {
@@ -144,30 +179,60 @@ const createOrder = async (req, res) => {
             });
         }
 
-        // Create order items using actual database prices
+        const vendorId = vendorIds[0];
+
+        // Prevent vendors from ordering their own items
+        if (vendorId === customerId) {
+            return res.status(403).json({
+                success: false,
+                message: "You cannot order your own menu items.",
+            });
+        }
+
+        // Prevent duplicate active orders for the same items and date
+        const existingOrder = await db.collection("orders").findOne({
+            customerId,
+            deliveryDate,
+            status: { $in: ["pending", "accepted"] },
+            items: {
+                $elemMatch: {
+                    menuItemId: { $in: menuItemIds },
+                },
+            },
+        });
+
+        if (existingOrder) {
+            return res.status(409).json({
+                success: false,
+                message: "You already have an active order for one or more selected items on this delivery date.",
+            });
+        }
+
+        // Create order items using database information
         const orderItems = items.map(cartItem => {
             const menuItem = menuItems.find(
                 item =>
-                    item._id.toString() === cartItem.menuItemId.toLowerCase()
+                    item._id.toString() ===
+                    cartItem.menuItemId.toLowerCase()
             );
 
             return {
                 menuItemId: menuItem._id,
                 vendorId: menuItem.vendorId,
-                name: menuItem.name,
+                itemName: menuItem.itemName,
                 price: menuItem.price,
                 quantity: cartItem.quantity,
-                imageUrl: menuItem.imageUrl || "",
+                images: menuItem.images || [],
             };
         });
 
-        // Calculate total using actual database prices
+        // Calculate total using database prices
         const subtotal = orderItems.reduce(
-            (total, item) => total + item.price * item.quantity,
+            (total, item) =>
+                total + item.price * item.quantity,
             0
         );
 
-        // Validate calculated amount
         if (!Number.isFinite(subtotal) || subtotal <= 0) {
             return res.status(400).json({
                 success: false,
@@ -176,17 +241,21 @@ const createOrder = async (req, res) => {
         }
 
         // Create order document
+        const now = new Date();
+
         const order = {
             customerId,
-            vendorId: vendorIds[0],
+            vendorId,
             items: orderItems,
+            deliveryDate,
             deliveryAddress: deliveryAddress.trim(),
+            message: message.trim(),
             phone: phone.trim(),
             subtotal,
             totalAmount: subtotal,
             status: "pending",
-            createdAt: new Date(),
-            updatedAt: new Date(),
+            createdAt: now,
+            updatedAt: now,
         };
 
         const result = await db.collection("orders").insertOne(order);
@@ -211,43 +280,81 @@ const createOrder = async (req, res) => {
 };
 
 
-const getMyOrders = async (req, res) => {
+
+export const getMyOrders = async (req, res) => {
     try {
         const customerId = req.user.sub;
 
         const db = await connectDB();
 
         // Pagination
-        const page = Math.max(1, parseInt(req.query.page) || 1);
-        const limit = Math.min(
-            50,
-            Math.max(1, parseInt(req.query.limit) || 10)
-        );
+        const page = Number(req.query.page) || 1;
+        const limit = Number(req.query.limit) || 10;
 
-        const skip = (page - 1) * limit;
+        if (
+            !Number.isInteger(page) ||
+            !Number.isInteger(limit) ||
+            page < 1 ||
+            limit < 1
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination parameters.",
+            });
+        }
 
-        // Find orders belonging to this customer
+        const safeLimit = Math.min(limit, 50);
+        const skip = (page - 1) * safeLimit;
+
+        // Find customer's orders
         const query = { customerId };
 
-        const orders = await db.collection("orders")
-            .find(query)
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(limit)
+        const [orders, totalOrders] = await Promise.all([
+            db.collection("orders")
+                .find(query)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(safeLimit)
+                .toArray(),
+
+            db.collection("orders").countDocuments(query),
+        ]);
+
+        // Get vendor information for each order
+        const vendorIds = [
+            ...new Set(orders.map(order => order.vendorId).filter(Boolean)),
+        ];
+
+        const vendors = await db.collection("user")
+            .find({
+                _id: { $in: vendorIds },
+            })
+            .project({
+                name: 1,
+                image: 1,
+                businessName: 1,
+                email: 1,
+            })
             .toArray();
 
-        const totalOrders = await db.collection("orders")
-            .countDocuments(query);
+        const vendorMap = new Map(
+            vendors.map(vendor => [vendor._id, vendor])
+        );
+
+        const ordersWithVendor = orders.map(order => ({
+            ...order,
+            vendor: vendorMap.get(order.vendorId) || null,
+        }));
 
         return res.status(200).json({
             success: true,
             message: "Orders retrieved successfully.",
-            data: orders,
+            data: ordersWithVendor,
             pagination: {
                 currentPage: page,
-                totalPages: Math.ceil(totalOrders / limit),
+                totalPages: Math.ceil(totalOrders / safeLimit),
                 totalOrders,
-                limit,
+                limit: safeLimit,
             },
         });
 
@@ -261,7 +368,9 @@ const getMyOrders = async (req, res) => {
     }
 };
 
-const getSingleCustomerOrder = async (req, res) => {
+
+
+export const getSingleCustomerOrder = async (req, res) => {
     try {
         const customerId = req.user.sub;
         const { id } = req.params;
@@ -289,10 +398,26 @@ const getSingleCustomerOrder = async (req, res) => {
             });
         }
 
+        // Find vendor information
+        const vendor = await db.collection("user").findOne(
+            { _id: order.vendorId },
+            {
+                projection: {
+                    name: 1,
+                    email: 1,
+                    image: 1,
+                    businessName: 1,
+                },
+            }
+        );
+
         return res.status(200).json({
             success: true,
             message: "Order details retrieved successfully.",
-            data: order,
+            data: {
+                ...order,
+                vendor: vendor || null,
+            },
         });
 
     } catch (error) {
@@ -308,7 +433,8 @@ const getSingleCustomerOrder = async (req, res) => {
 
 
 
-const cancelCustomerOrder = async (req, res) => {
+
+export const cancelCustomerOrder = async (req, res) => {
     try {
         const customerId = req.user.sub;
         const { id } = req.params;
@@ -382,11 +508,16 @@ const cancelCustomerOrder = async (req, res) => {
             });
         }
 
+        const updatedOrder = await collection.findOne({
+            _id: orderId,
+            customerId,
+        });
+
         return res.status(200).json({
             success: true,
             message: "Order cancelled successfully.",
+            data: updatedOrder,
         });
-
     } catch (error) {
         console.error("Cancel Customer Order Error:", error);
 
@@ -401,38 +532,98 @@ const cancelCustomerOrder = async (req, res) => {
 
 
 
-const getVendorOrders = async (req, res) => {
+export const getVendorOrders = async (req, res) => {
     try {
         const vendorId = req.user.sub;
 
         const db = await connectDB();
+        const collection = db.collection("orders");
 
         // Pagination
-        const page = Math.max(1, parseInt(req.query.page) || 1);
-        const limit = Math.min(
-            50,
-            Math.max(1, parseInt(req.query.limit) || 10)
-        );
+        const page = Number(req.query.page) || 1;
+        const limit = Number(req.query.limit) || 10;
+
+        if (
+            !Number.isInteger(page) ||
+            !Number.isInteger(limit) ||
+            page < 1 ||
+            limit < 1 ||
+            limit > 50
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination parameters.",
+            });
+        }
+
+        // Allowed order statuses
+        const allowedStatuses = [
+            "pending",
+            "accepted",
+            "rejected",
+            "cancelled",
+        ];
+
+        const { status } = req.query;
+
+        if (status && !allowedStatuses.includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order status.",
+            });
+        }
+
+        // Find vendor orders
+        const query = { vendorId };
+
+        if (status) {
+            query.status = status;
+        }
 
         const skip = (page - 1) * limit;
 
-        // Find orders belonging to this vendor
-        const query = { vendorId };
+        const [orders, totalOrders] = await Promise.all([
+            collection
+                .find(query)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .toArray(),
 
-        const orders = await db.collection("orders")
-            .find(query)
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(limit)
+            collection.countDocuments(query),
+        ]);
+
+        // Get customer IDs
+        const customerIds = [
+            ...new Set(orders.map(order => order.customerId).filter(Boolean)),
+        ];
+
+        // Find customer information
+        const customers = await db.collection("user")
+            .find({
+                _id: { $in: customerIds },
+            })
+            .project({
+                name: 1,
+                email: 1,
+                image: 1,
+            })
             .toArray();
 
-        const totalOrders = await db.collection("orders")
-            .countDocuments(query);
+        const customerMap = new Map(
+            customers.map(customer => [customer._id, customer])
+        );
+
+        // Attach customer information
+        const ordersWithCustomer = orders.map(order => ({
+            ...order,
+            customer: customerMap.get(order.customerId) || null,
+        }));
 
         return res.status(200).json({
             success: true,
             message: "Vendor orders retrieved successfully.",
-            data: orders,
+            data: ordersWithCustomer,
             pagination: {
                 currentPage: page,
                 totalPages: Math.ceil(totalOrders / limit),
@@ -452,7 +643,9 @@ const getVendorOrders = async (req, res) => {
 };
 
 
-const updateOrderStatus = async (req, res) => {
+
+
+export const updateOrderStatus = async (req, res) => {
     try {
         const vendorId = req.user.sub;
         const { id } = req.params;
@@ -469,22 +662,12 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        // Define allowed status transitions
-        const statusTransitions = {
-            pending: ["confirmed", "cancelled"],
-            confirmed: ["preparing", "cancelled"],
-            preparing: ["out_for_delivery", "cancelled"],
-            out_for_delivery: ["delivered"],
-            delivered: [],
-            cancelled: [],
-        };
+        // Vendor can only accept or reject orders
+        const allowedStatuses = ["accepted", "rejected"];
 
-        // Validate requested status
         if (
             typeof status !== "string" ||
-            !Object.values(statusTransitions)
-                .flat()
-                .includes(status)
+            !allowedStatuses.includes(status)
         ) {
             return res.status(400).json({
                 success: false,
@@ -510,30 +693,31 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        // Validate status transition
-        const allowedNextStatuses = statusTransitions[order.status];
-
-        if (!allowedNextStatuses?.includes(status)) {
+        // Only pending orders can be accepted or rejected
+        if (order.status !== "pending") {
             return res.status(400).json({
                 success: false,
-                message: `Cannot change order status from ${order.status} to ${status}.`,
+                message: "Only pending orders can be accepted or rejected.",
             });
         }
+
         const now = new Date();
 
+        // Create status history entry
         const historyEntry = {
-            previousStatus: order.status,
+            previousStatus: "pending",
             newStatus: status,
             changedBy: vendorId,
             changedByRole: "vendor",
             changedAt: now,
         };
-        // Atomic update: previous status must still match
+
+        // Atomic update
         const result = await orderCollection.updateOne(
             {
                 _id: orderId,
                 vendorId,
-                status: order.status,
+                status: "pending",
             },
             {
                 $set: {
@@ -550,7 +734,7 @@ const updateOrderStatus = async (req, res) => {
         if (result.modifiedCount === 0) {
             return res.status(409).json({
                 success: false,
-                message: "Order status was changed by another request. Please refresh and try again.",
+                message: "Order status was already changed. Please refresh and try again.",
             });
         }
 
@@ -562,7 +746,7 @@ const updateOrderStatus = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Order status updated successfully.",
+            message: `Order ${status} successfully.`,
             data: updatedOrder,
         });
 
@@ -578,6 +762,7 @@ const updateOrderStatus = async (req, res) => {
 
 // Update Order Status with Audit History (Admin Only)
 
+
 export const updateAdminOrderStatus = async (req, res) => {
     try {
         const { id } = req.params;
@@ -591,12 +776,18 @@ export const updateAdminOrderStatus = async (req, res) => {
             });
         }
 
+        // Allowed status transitions
+        const statusTransitions = {
+            pending: ["accepted", "rejected", "cancelled"],
+            accepted: ["cancelled"],
+            rejected: [],
+            cancelled: [],
+        };
+
         const allowedStatuses = [
             "pending",
-            "confirmed",
-            "preparing",
-            "out_for_delivery",
-            "delivered",
+            "accepted",
+            "rejected",
             "cancelled",
         ];
 
@@ -626,10 +817,11 @@ export const updateAdminOrderStatus = async (req, res) => {
             });
         }
 
-        if (order.status === status) {
+        // Prevent invalid status transitions
+        if (!statusTransitions[order.status]?.includes(status)) {
             return res.status(400).json({
                 success: false,
-                message: "Order already has this status.",
+                message: `Cannot change order status from ${order.status} to ${status}.`,
             });
         }
 
@@ -644,7 +836,7 @@ export const updateAdminOrderStatus = async (req, res) => {
             changedAt: now,
         };
 
-        // Update order status
+        // Update order status atomically
         const result = await collection.updateOne(
             {
                 _id: orderId,
@@ -696,6 +888,70 @@ export const updateAdminOrderStatus = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to update order status.",
+        });
+    }
+};
+
+
+export const getVendorStats = async (req, res) => {
+    try {
+        const vendorId = req.user.sub;
+
+        const db = await connectDB();
+
+        const menuCollection = db.collection("menuItems");
+        const orderCollection = db.collection("orders");
+        const userCollection = db.collection("user");
+
+        // Get menu item statistics
+        const [
+            totalMenuItems,
+            activeMenuItems,
+            pendingOrders,
+            acceptedOrders,
+            vendor,
+        ] = await Promise.all([
+            menuCollection.countDocuments({ vendorId }),
+
+            menuCollection.countDocuments({
+                vendorId,
+                status: "approved",
+            }),
+
+            orderCollection.countDocuments({
+                vendorId,
+                status: "pending",
+            }),
+
+            orderCollection.countDocuments({
+                vendorId,
+                status: "accepted",
+            }),
+
+            userCollection.findOne(
+                { _id: vendorId },
+                { projection: { subscriptionPlan: 1 } }
+            ),
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            message: "Vendor statistics retrieved successfully.",
+            data: {
+                totalMenuItems,
+                activeMenuItems,
+                pendingOrders,
+                acceptedOrders,
+                subscriptionPlan: vendor?.subscriptionPlan || "free",
+            },
+        });
+
+    } catch (error) {
+        console.error("Get Vendor Stats Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve vendor statistics.",
         });
     }
 };

@@ -1,10 +1,14 @@
 
 import { ObjectId } from "mongodb";
 import connectDB from "../config/db.js";
-import uploadToCloudinary from "../utils/cloudinaryUpload.js";
-import cloudinary from "../config/cloudinary.js";
+import uploadToImgBB from "../utils/imgbbUpload.js";
 
 const getVendorId = (req) => req.user?.sub;
+
+
+// ========================================
+// CREATE MENU ITEM
+// ========================================
 
 const createMenuItem = async (req, res) => {
     try {
@@ -17,22 +21,34 @@ const createMenuItem = async (req, res) => {
             });
         }
 
-        const { name, description, category, price, imageUrl } = req.body;
+        const {
+            itemName,
+            description,
+            category,
+            price,
+            location,
+        } = req.body;
 
+        // Validate required fields
         if (
-            typeof name !== "string" ||
-            !name.trim() ||
+            typeof itemName !== "string" ||
+            !itemName.trim() ||
+            typeof description !== "string" ||
+            !description.trim() ||
             typeof category !== "string" ||
             !category.trim() ||
+            typeof location !== "string" ||
+            !location.trim() ||
             price === undefined ||
             price === ""
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Name, category and price are required.",
+                message: "Item name, description, category, price and location are required.",
             });
         }
 
+        // Validate price
         const numericPrice = Number(price);
 
         if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
@@ -42,62 +58,56 @@ const createMenuItem = async (req, res) => {
             });
         }
 
-        if (req.file && imageUrl) {
+        // Validate images
+        if (!req.files || req.files.length === 0) {
             return res.status(400).json({
                 success: false,
-                message: "Provide either an image file or an image URL, not both.",
+                message: "At least one menu image is required.",
             });
         }
 
-        let image = {
-            imageUrl: "",
-            publicId: null,
-        };
-
-        if (req.file) {
-            image = await uploadToCloudinary(req.file.buffer);
-        } else if (imageUrl) {
-            try {
-                const parsedUrl = new URL(imageUrl);
-
-                if (!["http:", "https:"].includes(parsedUrl.protocol)) {
-                    throw new Error("Invalid image URL");
-                }
-
-                image.imageUrl = parsedUrl.toString();
-            } catch {
-                return res.status(400).json({
-                    success: false,
-                    message: "Please provide a valid image URL.",
-                });
-            }
+        if (req.files.length > 4) {
+            return res.status(400).json({
+                success: false,
+                message: "You can upload a maximum of 4 images.",
+            });
         }
+
+        // Upload images to ImgBB
+        const images = await Promise.all(
+            req.files.map((file) =>
+                uploadToImgBB(file.buffer)
+            )
+        );
 
         const db = await connectDB();
 
         const newMenuItem = {
             vendorId,
-            name: name.trim(),
-            description: description?.trim() || "",
-            category,
+            itemName: itemName.trim(),
+            description: description.trim(),
+            category: category.trim(),
             price: numericPrice,
-            imageUrl: image.imageUrl,
-            imagePublicId: image.publicId,
-            available: true,
+            location: location.trim(),
+            images,
+            status: "pending",
             createdAt: new Date(),
             updatedAt: new Date(),
         };
 
-        const result = await db.collection("menuItems").insertOne(newMenuItem);
+        const result = await db.collection("menuItems").insertOne(
+            newMenuItem
+        );
 
         return res.status(201).json({
             success: true,
-            message: "Menu item created successfully.",
+            message: "Menu item submitted for admin approval.",
             data: {
                 ...newMenuItem,
                 _id: result.insertedId,
             },
         });
+
     } catch (error) {
         console.error("Create Menu Item Error:", error);
 
@@ -107,6 +117,11 @@ const createMenuItem = async (req, res) => {
         });
     }
 };
+
+
+// ========================================
+// GET VENDOR MENU ITEMS
+// ========================================
 
 const getMenuItems = async (req, res) => {
     try {
@@ -124,6 +139,7 @@ const getMenuItems = async (req, res) => {
         const {
             search = "",
             category,
+            status,
             sort = "newest",
             page = "1",
             limit = "10",
@@ -132,19 +148,42 @@ const getMenuItems = async (req, res) => {
         const currentPage = Math.max(1, Number(page) || 1);
         const pageSize = Math.min(50, Math.max(1, Number(limit) || 10));
 
+        // Only retrieve the current vendor's menu items
         const filter = { vendorId };
 
+        // Category filter
         if (category && category !== "All") {
             filter.category = category;
         }
 
-        if (search.trim()) {
-            filter.name = {
+        // Search by item name
+        if (typeof search === "string" && search.trim()) {
+            filter.itemName = {
                 $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
                 $options: "i",
             };
         }
 
+        // Validate status filter
+        const allowedStatuses = [
+            "pending",
+            "approved",
+            "rejected",
+            "inactive",
+        ];
+
+        if (status && status !== "All") {
+            if (!allowedStatuses.includes(status)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid menu item status.",
+                });
+            }
+
+            filter.status = status;
+        }
+
+        // Sorting options
         const sortOptions = {
             newest: { createdAt: -1 },
             oldest: { createdAt: 1 },
@@ -167,7 +206,7 @@ const getMenuItems = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Menu items retrieved successfully.",
+            message: "Vendor menu items retrieved successfully.",
             data: items,
             pagination: {
                 totalItems,
@@ -176,6 +215,7 @@ const getMenuItems = async (req, res) => {
                 pageSize,
             },
         });
+
     } catch (error) {
         console.error("Get Menu Items Error:", error);
 
@@ -185,6 +225,11 @@ const getMenuItems = async (req, res) => {
         });
     }
 };
+
+
+// ========================================
+// GET SINGLE MENU ITEM
+// ========================================
 
 const getSingleMenuItem = async (req, res) => {
     try {
@@ -224,6 +269,7 @@ const getSingleMenuItem = async (req, res) => {
             message: "Menu item retrieved successfully.",
             data: item,
         });
+
     } catch (error) {
         console.error("Get Single Menu Item Error:", error);
 
@@ -233,6 +279,11 @@ const getSingleMenuItem = async (req, res) => {
         });
     }
 };
+
+
+// ========================================
+// UPDATE MENU ITEM
+// ========================================
 
 const updateMenuItem = async (req, res) => {
     try {
@@ -256,6 +307,7 @@ const updateMenuItem = async (req, res) => {
         const db = await connectDB();
         const collection = db.collection("menuItems");
 
+        // Find the vendor's own menu item
         const existingItem = await collection.findOne({
             _id: new ObjectId(id),
             vendorId,
@@ -268,21 +320,30 @@ const updateMenuItem = async (req, res) => {
             });
         }
 
-        const { name, description, category, price, imageUrl, available } = req.body;
+        const {
+            itemName,
+            description,
+            category,
+            price,
+            location,
+            status,
+        } = req.body;
 
         const updates = {};
 
-        if (name !== undefined) {
-            if (typeof name !== "string" || !name.trim()) {
+        // Update item name
+        if (itemName !== undefined) {
+            if (typeof itemName !== "string" || !itemName.trim()) {
                 return res.status(400).json({
                     success: false,
-                    message: "Name must be a valid text value.",
+                    message: "Item name must be a valid text value.",
                 });
             }
 
-            updates.name = name.trim();
+            updates.itemName = itemName.trim();
         }
 
+        // Update description
         if (description !== undefined) {
             if (typeof description !== "string") {
                 return res.status(400).json({
@@ -294,10 +355,19 @@ const updateMenuItem = async (req, res) => {
             updates.description = description.trim();
         }
 
+        // Update category
         if (category !== undefined) {
-            updates.category = category;
+            if (typeof category !== "string" || !category.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please provide a valid category.",
+                });
+            }
+
+            updates.category = category.trim();
         }
 
+        // Update price
         if (price !== undefined) {
             const numericPrice = Number(price);
 
@@ -311,58 +381,57 @@ const updateMenuItem = async (req, res) => {
             updates.price = numericPrice;
         }
 
-        if (available !== undefined) {
-            if (available !== true && available !== false && available !== "true" && available !== "false") {
+        // Update location
+        if (location !== undefined) {
+            if (typeof location !== "string" || !location.trim()) {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid availability value.",
+                    message: "Please provide a valid location.",
                 });
             }
 
-            updates.available = available === true || available === "true";
+            updates.location = location.trim();
         }
 
-        if (req.file && imageUrl) {
-            return res.status(400).json({
-                success: false,
-                message: "Provide either an image file or an image URL, not both.",
-            });
-        }
-
-        let oldPublicId = null;
-
-        if (req.file) {
-            const uploadedImage = await uploadToCloudinary(req.file.buffer);
-
-            updates.imageUrl = uploadedImage.imageUrl;
-            updates.imagePublicId = uploadedImage.publicId;
-            oldPublicId = existingItem.imagePublicId;
-        } else if (imageUrl !== undefined) {
-            if (typeof imageUrl !== "string") {
+        // Vendor availability management
+        if (status !== undefined) {
+            if (status !== "approved" && status !== "inactive") {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid image URL.",
+                    message: "Vendors can only manage approved item availability.",
                 });
             }
 
-            if (imageUrl.trim()) {
-                try {
-                    const parsedUrl = new URL(imageUrl);
-
-                    if (!["http:", "https:"].includes(parsedUrl.protocol)) {
-                        throw new Error("Invalid image URL");
-                    }
-
-                    updates.imageUrl = parsedUrl.toString();
-                    updates.imagePublicId = null;
-                    oldPublicId = existingItem.imagePublicId;
-                } catch {
-                    return res.status(400).json({
-                        success: false,
-                        message: "Please provide a valid image URL.",
-                    });
-                }
+            // Only previously approved items can change availability
+            if (
+                !["approved", "inactive"].includes(existingItem.status)
+            ) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Only approved menu items can change availability.",
+                });
             }
+
+            updates.status = status;
+        }
+
+        // Upload new images to ImgBB
+        if (req.files && req.files.length > 0) {
+            if (req.files.length > 4) {
+                return res.status(400).json({
+                    success: false,
+                    message: "You can upload a maximum of 4 images.",
+                });
+            }
+
+            const newImages = await Promise.all(
+                req.files.map((file) =>
+                    uploadToImgBB(file.buffer)
+                )
+            );
+
+            // Replace old images with new images
+            updates.images = newImages;
         }
 
         if (Object.keys(updates).length === 0) {
@@ -375,17 +444,14 @@ const updateMenuItem = async (req, res) => {
         updates.updatedAt = new Date();
 
         await collection.updateOne(
-            { _id: new ObjectId(id), vendorId },
-            { $set: updates }
-        );
-
-        if (oldPublicId) {
-            try {
-                await cloudinary.uploader.destroy(oldPublicId);
-            } catch (error) {
-                console.error("Old Cloudinary Image Cleanup Failed:", error);
+            {
+                _id: new ObjectId(id),
+                vendorId,
+            },
+            {
+                $set: updates,
             }
-        }
+        );
 
         const updatedItem = await collection.findOne({
             _id: new ObjectId(id),
@@ -397,6 +463,7 @@ const updateMenuItem = async (req, res) => {
             message: "Menu item updated successfully.",
             data: updatedItem,
         });
+
     } catch (error) {
         console.error("Update Menu Item Error:", error);
 
@@ -406,6 +473,11 @@ const updateMenuItem = async (req, res) => {
         });
     }
 };
+
+
+// ========================================
+// DELETE MENU ITEM
+// ========================================
 
 const deleteMenuItem = async (req, res) => {
     try {
@@ -440,29 +512,28 @@ const deleteMenuItem = async (req, res) => {
                 message: "Menu item not found.",
             });
         }
+
+        // Prevent vendor from deleting admin-restricted items
         if (item.isAdminHidden === true) {
             return res.status(403).json({
                 success: false,
                 message: "This menu item is restricted by admin and cannot be deleted.",
             });
         }
+
         await collection.deleteOne({
             _id: new ObjectId(id),
             vendorId,
         });
 
-        if (item.imagePublicId) {
-            try {
-                await cloudinary.uploader.destroy(item.imagePublicId);
-            } catch (error) {
-                console.error("Cloudinary Image Deletion Failed:", error);
-            }
-        }
+        // ImgBB images are not deleted here.
+        // The stored image URLs will no longer be referenced by this menu item.
 
         return res.status(200).json({
             success: true,
             message: "Menu item deleted successfully.",
         });
+
     } catch (error) {
         console.error("Delete Menu Item Error:", error);
 
@@ -472,6 +543,7 @@ const deleteMenuItem = async (req, res) => {
         });
     }
 };
+
 
 export {
     createMenuItem,

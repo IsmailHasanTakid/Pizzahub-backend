@@ -397,6 +397,7 @@ export const getAdminStats = async (req, res) => {
         const usersCollection = db.collection("user");
         const ordersCollection = db.collection("orders");
         const menuCollection = db.collection("menuItems");
+        const transactionsCollection = db.collection("transactions");
 
         // User statistics
         const [
@@ -434,7 +435,35 @@ export const getAdminStats = async (req, res) => {
         const totalOrders = await ordersCollection.countDocuments();
 
         // Menu statistics
-        const totalMenuItems = await menuCollection.countDocuments();
+        const [
+            totalMenuItems,
+            pendingMenuItems,
+            approvedMenuItems,
+            rejectedMenuItems,
+            inactiveMenuItems,
+        ] = await Promise.all([
+            menuCollection.countDocuments(),
+
+            menuCollection.countDocuments({
+                status: "pending",
+            }),
+
+            menuCollection.countDocuments({
+                status: "approved",
+            }),
+
+            menuCollection.countDocuments({
+                status: "rejected",
+            }),
+
+            menuCollection.countDocuments({
+                status: "inactive",
+            }),
+        ]);
+
+        // Transaction statistics
+        const totalTransactions =
+            await transactionsCollection.countDocuments();
 
         return res.status(200).json({
             success: true,
@@ -453,6 +482,13 @@ export const getAdminStats = async (req, res) => {
                 },
                 menuItems: {
                     total: totalMenuItems,
+                    pending: pendingMenuItems,
+                    approved: approvedMenuItems,
+                    rejected: rejectedMenuItems,
+                    inactive: inactiveMenuItems,
+                },
+                transactions: {
+                    total: totalTransactions,
                 },
             },
         });
@@ -470,6 +506,7 @@ export const getAdminStats = async (req, res) => {
 
 
 // Get All Orders with Pagination, Status Filter and Search (Admin Only)
+
 export const getAllOrders = async (req, res) => {
     try {
         const db = await connectDB();
@@ -501,13 +538,11 @@ export const getAllOrders = async (req, res) => {
             });
         }
 
-        // Validate order status
+        // Allowed order statuses
         const allowedStatuses = [
             "pending",
-            "confirmed",
-            "preparing",
-            "out_for_delivery",
-            "delivered",
+            "accepted",
+            "rejected",
             "cancelled",
         ];
 
@@ -572,6 +607,7 @@ export const getAllOrders = async (req, res) => {
 
 // Get Single Order Details (Admin Only)
 
+
 export const getSingleOrder = async (req, res) => {
     try {
         const { id } = req.params;
@@ -598,27 +634,37 @@ export const getSingleOrder = async (req, res) => {
             });
         }
 
+        // Helper function to find users
+        const findUser = async (userId) => {
+            if (!userId) return null;
+
+            const conditions = [
+                { _id: userId },
+            ];
+
+            if (ObjectId.isValid(userId)) {
+                conditions.push({
+                    _id: new ObjectId(userId),
+                });
+            }
+
+            return await db.collection("user").findOne(
+                { $or: conditions },
+                {
+                    projection: {
+                        name: 1,
+                        email: 1,
+                        image: 1,
+                        businessName: 1,
+                    },
+                }
+            );
+        };
+
         // Fetch customer and vendor information
         const [customer, vendor] = await Promise.all([
-            db.collection("users").findOne(
-                { _id: order.customerId },
-                {
-                    projection: {
-                        name: 1,
-                        email: 1,
-                    },
-                }
-            ),
-
-            db.collection("users").findOne(
-                { _id: order.vendorId },
-                {
-                    projection: {
-                        name: 1,
-                        email: 1,
-                    },
-                }
-            ),
+            findUser(order.customerId),
+            findUser(order.vendorId),
         ]);
 
         return res.status(200).json({
@@ -642,8 +688,8 @@ export const getSingleOrder = async (req, res) => {
 };
 
 
-
 // Get Admin Order Statistics
+
 export const getOrderStats = async (req, res) => {
     try {
         const db = await connectDB();
@@ -653,10 +699,8 @@ export const getOrderStats = async (req, res) => {
         const [
             totalOrders,
             pendingOrders,
-            confirmedOrders,
-            preparingOrders,
-            outForDeliveryOrders,
-            deliveredOrders,
+            acceptedOrders,
+            rejectedOrders,
             cancelledOrders,
         ] = await Promise.all([
             ordersCollection.countDocuments(),
@@ -666,19 +710,11 @@ export const getOrderStats = async (req, res) => {
             }),
 
             ordersCollection.countDocuments({
-                status: "confirmed",
+                status: "accepted",
             }),
 
             ordersCollection.countDocuments({
-                status: "preparing",
-            }),
-
-            ordersCollection.countDocuments({
-                status: "out_for_delivery",
-            }),
-
-            ordersCollection.countDocuments({
-                status: "delivered",
+                status: "rejected",
             }),
 
             ordersCollection.countDocuments({
@@ -692,10 +728,8 @@ export const getOrderStats = async (req, res) => {
             data: {
                 total: totalOrders,
                 pending: pendingOrders,
-                confirmed: confirmedOrders,
-                preparing: preparingOrders,
-                outForDelivery: outForDeliveryOrders,
-                delivered: deliveredOrders,
+                accepted: acceptedOrders,
+                rejected: rejectedOrders,
                 cancelled: cancelledOrders,
             },
         });
@@ -710,16 +744,18 @@ export const getOrderStats = async (req, res) => {
     }
 };
 
-// Get All Menu Items with Pagination, Search, Vendor and Visibility Filter
+// Get All Menu Items with Pagination, Search, Vendor and Status Filter
 export const getAllMenuItems = async (req, res) => {
     try {
         const db = await connectDB();
 
         const page = Number(req.query.page) || 1;
         const limit = Number(req.query.limit) || 10;
-        const search = (req.query.search || "").trim();
+        const search = typeof req.query.search === "string"
+            ? req.query.search.trim()
+            : "";
         const vendorId = req.query.vendorId;
-        const visibility = req.query.visibility;
+        const status = req.query.status;
 
         // Validate pagination
         if (
@@ -735,7 +771,6 @@ export const getAllMenuItems = async (req, res) => {
             });
         }
 
-        // Validate search
         if (search.length > 100) {
             return res.status(400).json({
                 success: false,
@@ -743,23 +778,26 @@ export const getAllMenuItems = async (req, res) => {
             });
         }
 
-        // Validate visibility filter
-        if (
-            visibility &&
-            !["visible", "hidden"].includes(visibility)
-        ) {
+        const allowedStatuses = [
+            "pending",
+            "approved",
+            "rejected",
+            "inactive",
+        ];
+
+        if (status && !allowedStatuses.includes(status)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid menu visibility filter.",
+                message: "Invalid menu item status.",
             });
         }
 
         const filter = {};
 
-        // Search by menu item name
+        // Search by item name
         if (search) {
-            filter.name = {
-                $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+            filter.itemName = {
+                $regex: escapeRegex(search),
                 $options: "i",
             };
         }
@@ -769,25 +807,24 @@ export const getAllMenuItems = async (req, res) => {
             filter.vendorId = vendorId;
         }
 
-        // Filter by admin visibility
-        if (visibility === "hidden") {
-            filter.isAdminHidden = true;
-        } else if (visibility === "visible") {
-            filter.isAdminHidden = { $ne: true };
+        // Filter by approval/publication status
+        if (status) {
+            filter.status = status;
         }
 
+        const collection = db.collection("menuItems");
         const skip = (page - 1) * limit;
 
-        const collection = db.collection("menuItems");
+        const [menuItems, totalMenuItems] = await Promise.all([
+            collection
+                .find(filter)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .toArray(),
 
-        const menuItems = await collection
-            .find(filter)
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(limit)
-            .toArray();
-
-        const totalMenuItems = await collection.countDocuments(filter);
+            collection.countDocuments(filter),
+        ]);
 
         return res.status(200).json({
             success: true,
@@ -853,180 +890,6 @@ export const getSingleMenuItem = async (req, res) => {
         });
     }
 };
-// Hide Menu Item (Admin Only)
-
-export const hideMenuItem = async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        if (!ObjectId.isValid(id)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid menu item ID.",
-            });
-        }
-
-        const db = await connectDB();
-        const collection = db.collection("menuItems");
-        const menuItemId = new ObjectId(id);
-
-        // Find menu item
-        const item = await collection.findOne({
-            _id: menuItemId,
-        });
-
-        if (!item) {
-            return res.status(404).json({
-                success: false,
-                message: "Menu item not found.",
-            });
-        }
-
-        // Check if already hidden
-        if (item.isAdminHidden === true) {
-            return res.status(400).json({
-                success: false,
-                message: "Menu item is already hidden.",
-            });
-        }
-
-        const now = new Date();
-
-        // Hide menu item
-        const result = await collection.updateOne(
-            {
-                _id: menuItemId,
-                isAdminHidden: { $ne: true },
-            },
-            {
-                $set: {
-                    isAdminHidden: true,
-                    adminHiddenAt: now,
-                    adminHiddenBy: req.user.sub,
-                    updatedAt: now,
-                },
-            }
-        );
-
-        if (result.modifiedCount === 0) {
-            return res.status(409).json({
-                success: false,
-                message: "Menu item status changed. Please refresh and try again.",
-            });
-        }
-
-        // Save admin activity log
-        await db.collection("adminLogs").insertOne({
-            adminId: req.user.sub,
-            action: "MENU_HIDDEN",
-            targetId: menuItemId,
-            targetType: "menu_item",
-            description: `Admin hidden menu item: ${item.name}.`,
-            createdAt: now,
-        });
-
-        return res.status(200).json({
-            success: true,
-            message: "Menu item hidden successfully.",
-        });
-
-    } catch (error) {
-        console.error("Hide Menu Item Error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to hide menu item.",
-        });
-    }
-};
-
-// Restore Menu Item (Admin Only)
-
-export const restoreMenuItem = async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        if (!ObjectId.isValid(id)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid menu item ID.",
-            });
-        }
-
-        const db = await connectDB();
-        const collection = db.collection("menuItems");
-        const menuItemId = new ObjectId(id);
-
-        // Find menu item
-        const item = await collection.findOne({
-            _id: menuItemId,
-        });
-
-        if (!item) {
-            return res.status(404).json({
-                success: false,
-                message: "Menu item not found.",
-            });
-        }
-
-        // Check if already visible
-        if (item.isAdminHidden !== true) {
-            return res.status(400).json({
-                success: false,
-                message: "Menu item is already visible.",
-            });
-        }
-
-        const now = new Date();
-
-        // Restore menu item
-        const result = await collection.updateOne(
-            {
-                _id: menuItemId,
-                isAdminHidden: true,
-            },
-            {
-                $set: {
-                    isAdminHidden: false,
-                    adminHiddenAt: null,
-                    adminHiddenBy: null,
-                    updatedAt: now,
-                },
-            }
-        );
-
-        if (result.modifiedCount === 0) {
-            return res.status(409).json({
-                success: false,
-                message: "Menu item status changed. Please refresh and try again.",
-            });
-        }
-
-        // Save admin activity log
-        await db.collection("adminLogs").insertOne({
-            adminId: req.user.sub,
-            action: "MENU_RESTORED",
-            targetId: menuItemId,
-            targetType: "menu_item",
-            description: `Admin restored menu item: ${item.name}.`,
-            createdAt: now,
-        });
-
-        return res.status(200).json({
-            success: true,
-            message: "Menu item restored successfully.",
-        });
-
-    } catch (error) {
-        console.error("Restore Menu Item Error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to restore menu item.",
-        });
-    }
-};
-
 
 // Get Admin Menu Statistics
 export const getMenuStats = async (req, res) => {
@@ -1036,24 +899,27 @@ export const getMenuStats = async (req, res) => {
 
         const [
             totalItems,
-            availableItems,
-            unavailableItems,
-            hiddenItems,
+            pendingItems,
+            approvedItems,
+            rejectedItems,
+            inactiveItems,
         ] = await Promise.all([
             collection.countDocuments(),
 
             collection.countDocuments({
-                available: true,
-                isAdminHidden: { $ne: true },
+                status: "pending",
             }),
 
             collection.countDocuments({
-                available: false,
-                isAdminHidden: { $ne: true },
+                status: "approved",
             }),
 
             collection.countDocuments({
-                isAdminHidden: true,
+                status: "rejected",
+            }),
+
+            collection.countDocuments({
+                status: "inactive",
             }),
         ]);
 
@@ -1062,9 +928,10 @@ export const getMenuStats = async (req, res) => {
             message: "Menu statistics fetched successfully.",
             data: {
                 totalItems,
-                availableItems,
-                unavailableItems,
-                hiddenItems,
+                pendingItems,
+                approvedItems,
+                rejectedItems,
+                inactiveItems,
             },
         });
 
@@ -1198,6 +1065,7 @@ export const getRecentUsers = async (req, res) => {
     }
 };
 
+
 export const getAdminActivityLogs = async (req, res) => {
     try {
         const db = await connectDB();
@@ -1222,19 +1090,20 @@ export const getAdminActivityLogs = async (req, res) => {
 
         const skip = (page - 1) * limit;
 
-        // Build filter
-        const filter = {};
-
+        // Allowed admin actions
         const allowedActions = [
             "USER_BLOCKED",
             "USER_UNBLOCKED",
-            "MENU_HIDDEN",
-            "MENU_RESTORED",
+            "MENU_APPROVED",
+            "MENU_REJECTED",
+            "MENU_STATUS_UPDATED",
+            "MENU_DELETED",
             "ORDER_STATUS_UPDATED",
         ];
 
         const { action, adminId } = req.query;
 
+        // Filter by action
         if (action) {
             if (!allowedActions.includes(action)) {
                 return res.status(400).json({
@@ -1242,12 +1111,20 @@ export const getAdminActivityLogs = async (req, res) => {
                     message: "Invalid activity action.",
                 });
             }
+        }
 
+        const filter = {};
+
+        if (action) {
             filter.action = action;
         }
 
+        // Filter by admin ID
         if (adminId) {
-            if (typeof adminId !== "string" || !adminId.trim()) {
+            if (
+                typeof adminId !== "string" ||
+                !adminId.trim()
+            ) {
                 return res.status(400).json({
                     success: false,
                     message: "Invalid admin ID.",
@@ -1290,6 +1167,299 @@ export const getAdminActivityLogs = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to fetch admin activity logs.",
+        });
+    }
+};
+
+
+// Approve Pending Menu Item (Admin Only)
+export const approveMenuItem = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        const db = await connectDB();
+        const menuItemId = new ObjectId(id);
+        const now = new Date();
+
+        const result = await db.collection("menuItems").updateOne(
+            {
+                _id: menuItemId,
+                status: "pending",
+            },
+            {
+                $set: {
+                    status: "approved",
+                    approvedAt: now,
+                    approvedBy: req.user.sub,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        if (result.matchedCount === 0) {
+            const item = await db.collection("menuItems").findOne({
+                _id: menuItemId,
+            });
+
+            if (!item) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Menu item not found.",
+                });
+            }
+
+            return res.status(409).json({
+                success: false,
+                message: "Only pending menu items can be approved.",
+            });
+        }
+
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "MENU_APPROVED",
+            targetId: menuItemId,
+            targetType: "menu_item",
+            description: `Admin approved menu item: ${result.modifiedCount ? id : ""}.`,
+            createdAt: now,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item approved successfully.",
+        });
+
+    } catch (error) {
+        console.error("Approve Menu Item Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to approve menu item.",
+        });
+    }
+};
+
+// Reject Pending Menu Item (Admin Only)
+export const rejectMenuItem = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        const db = await connectDB();
+        const menuItemId = new ObjectId(id);
+        const now = new Date();
+
+        const result = await db.collection("menuItems").updateOne(
+            {
+                _id: menuItemId,
+                status: "pending",
+            },
+            {
+                $set: {
+                    status: "rejected",
+                    rejectedAt: now,
+                    rejectedBy: req.user.sub,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        if (result.matchedCount === 0) {
+            const item = await db.collection("menuItems").findOne({
+                _id: menuItemId,
+            });
+
+            if (!item) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Menu item not found.",
+                });
+            }
+
+            return res.status(409).json({
+                success: false,
+                message: "Only pending menu items can be rejected.",
+            });
+        }
+
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "MENU_REJECTED",
+            targetId: menuItemId,
+            targetType: "menu_item",
+            description: `Admin rejected menu item: ${id}.`,
+            createdAt: now,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item rejected successfully.",
+        });
+
+    } catch (error) {
+        console.error("Reject Menu Item Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to reject menu item.",
+        });
+    }
+};
+
+// Update Menu Item Publication Status (Admin Only)
+export const updateMenuItemStatus = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { status } = req.body;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        if (!["approved", "inactive"].includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Status must be approved or inactive.",
+            });
+        }
+
+        const db = await connectDB();
+        const collection = db.collection("menuItems");
+        const menuItemId = new ObjectId(id);
+        const now = new Date();
+
+        const item = await collection.findOne({
+            _id: menuItemId,
+        });
+
+        if (!item) {
+            return res.status(404).json({
+                success: false,
+                message: "Menu item not found.",
+            });
+        }
+
+        if (!["approved", "inactive"].includes(item.status)) {
+            return res.status(409).json({
+                success: false,
+                message: "Only approved or inactive items can change publication status.",
+            });
+        }
+
+        const result = await collection.updateOne(
+            {
+                _id: menuItemId,
+                status: item.status,
+            },
+            {
+                $set: {
+                    status,
+                    updatedAt: now,
+                },
+            }
+        );
+
+        if (result.modifiedCount === 0) {
+            return res.status(409).json({
+                success: false,
+                message: "Menu item status changed. Please refresh and try again.",
+            });
+        }
+
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "MENU_STATUS_UPDATED",
+            targetId: menuItemId,
+            targetType: "menu_item",
+            description: `Admin changed ${item.itemName} status to ${status}.`,
+            createdAt: now,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item status updated successfully.",
+            data: {
+                id: menuItemId,
+                status,
+            },
+        });
+
+    } catch (error) {
+        console.error("Update Menu Item Status Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to update menu item status.",
+        });
+    }
+};
+
+// Delete Menu Item (Admin Only)
+export const deleteAdminMenuItem = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid menu item ID.",
+            });
+        }
+
+        const db = await connectDB();
+        const collection = db.collection("menuItems");
+        const menuItemId = new ObjectId(id);
+
+        const item = await collection.findOne({
+            _id: menuItemId,
+        });
+
+        if (!item) {
+            return res.status(404).json({
+                success: false,
+                message: "Menu item not found.",
+            });
+        }
+
+        await collection.deleteOne({
+            _id: menuItemId,
+        });
+
+        await db.collection("adminLogs").insertOne({
+            adminId: req.user.sub,
+            action: "MENU_DELETED",
+            targetId: menuItemId,
+            targetType: "menu_item",
+            description: `Admin deleted menu item: ${item.itemName}.`,
+            createdAt: new Date(),
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Menu item deleted successfully.",
+        });
+
+    } catch (error) {
+        console.error("Delete Admin Menu Item Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to delete menu item.",
         });
     }
 };

@@ -6,6 +6,7 @@ import verifyRole from "../middleware/verifyRole.js";
 
 import {
     getVendorOrders,
+    getVendorStats,
     updateOrderStatus,
 } from "../controllers/orderController.js";
 
@@ -13,6 +14,9 @@ const router = express.Router();
 
 router.use(verifyToken);
 router.use(verifyRole("vendor"));
+
+// Get vendor dashboard statistics
+router.get("/stats", getVendorStats);
 
 // Get all orders received by the vendor
 router.get("/", getVendorOrders);

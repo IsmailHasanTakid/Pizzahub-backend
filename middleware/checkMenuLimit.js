@@ -5,9 +5,9 @@ const checkMenuLimit = async (req, res, next) => {
     try {
         const db = await connectDB();
 
-        // Find the vendor using the verified JWT email
+        // Find vendor using verified JWT user ID
         const vendor = await db.collection("user").findOne({
-            email: req.user.email,
+            _id: req.user.sub,
         });
 
         if (!vendor) {
@@ -17,7 +17,7 @@ const checkMenuLimit = async (req, res, next) => {
             });
         }
 
-        // Prevent blocked vendors from creating menu items
+        // Prevent blocked vendors
         if (vendor.isBlocked) {
             return res.status(403).json({
                 success: false,
@@ -30,20 +30,24 @@ const checkMenuLimit = async (req, res, next) => {
             return next();
         }
 
-        // Count the vendor's active menu items
-        const activeMenuCount = await db.collection("menuItems").countDocuments({
-            vendorId: req.user.sub,
-            available: true,
-        });
+        // Count pending and approved menu items
+        const menuCount = await db.collection("menuItems")
+            .countDocuments({
+                vendorId: req.user.sub,
+                status: {
+                    $in: ["pending", "approved"],
+                },
+            });
 
-        if (activeMenuCount >= 3) {
+        // Free plan allows maximum 3 menu slots
+        if (menuCount >= 3) {
             return res.status(403).json({
                 success: false,
-                message: "Free plan allows a maximum of 3 active menu items. Upgrade to Premium for unlimited items.",
+                message: "Free plan allows a maximum of 3 menu items. Upgrade to Premium for unlimited items.",
             });
         }
 
-        next();
+        return next();
 
     } catch (error) {
         console.error("Menu Limit Check Failed:", error);

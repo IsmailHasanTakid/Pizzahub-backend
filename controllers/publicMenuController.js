@@ -1,15 +1,69 @@
 
-import connectDB from "../config/db.js";
 import { ObjectId } from "mongodb";
+import connectDB from "../config/db.js";
+
+
+// ========================================
+// GET VENDOR INFORMATION
+// ========================================
+
+const getVendorInformation = async (db, vendorIds) => {
+    if (vendorIds.length === 0) {
+        return new Map();
+    }
+
+    // Support both string and ObjectId user IDs
+    const uniqueIds = [...new Set(vendorIds)];
+
+    const idConditions = uniqueIds.flatMap((id) => {
+        const conditions = [{ _id: id }];
+
+        if (ObjectId.isValid(id)) {
+            conditions.push({
+                _id: new ObjectId(id),
+            });
+        }
+
+        return conditions;
+    });
+
+    const vendors = await db.collection("user")
+        .find({
+            $or: idConditions,
+        })
+        .project({
+            name: 1,
+            image: 1,
+            businessName: 1,
+        })
+        .toArray();
+
+    const vendorMap = new Map();
+
+    vendors.forEach((vendor) => {
+        vendorMap.set(String(vendor._id), {
+            name: vendor.name || "PizzaHub Vendor",
+            businessName: vendor.businessName || "",
+            image: vendor.image || "",
+        });
+    });
+
+    return vendorMap;
+};
+
+
+// ========================================
+// GET PUBLIC MENU ITEMS
+// ========================================
 
 const getPublicMenuItems = async (req, res) => {
     try {
         const db = await connectDB();
 
-        // Get query parameters
         const {
             search = "",
             category,
+            location,
             sort = "newest",
             page = "1",
             limit = "12",
@@ -19,25 +73,33 @@ const getPublicMenuItems = async (req, res) => {
         const currentPage = Math.max(1, Number(page) || 1);
         const pageSize = Math.min(50, Math.max(1, Number(limit) || 12));
 
-        // Only show available menu items
+        // Only show approved and non-hidden items
         const filter = {
-            available: true,
+            status: "approved",
             isAdminHidden: { $ne: true },
         };
 
-        // Category filtering
+        // Category filter
         if (category && category !== "All") {
             filter.category = category;
         }
 
-        // Search by pizza name
-        if (search.trim()) {
+        // Location filter
+        if (location && location !== "All") {
+            filter.location = {
+                $regex: location.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+                $options: "i",
+            };
+        }
+
+        // Search by item name
+        if (typeof search === "string" && search.trim()) {
             const safeSearch = search.trim().replace(
                 /[.*+?^${}()|[\]\\]/g,
                 "\\$&"
             );
 
-            filter.name = {
+            filter.itemName = {
                 $regex: safeSearch,
                 $options: "i",
             };
@@ -61,19 +123,34 @@ const getPublicMenuItems = async (req, res) => {
         // Fetch menu items
         const items = await collection
             .find(filter)
-            .project({
-                vendorId: 0,
-                imagePublicId: 0,
-            })
             .sort(sortBy)
             .skip((currentPage - 1) * pageSize)
             .limit(pageSize)
             .toArray();
 
+        // Get vendor information
+        const vendorIds = items.map((item) => item.vendorId);
+
+        const vendorMap = await getVendorInformation(db, vendorIds);
+
+        // Attach vendor information
+        const menuItems = items.map((item) => {
+            const { vendorId, ...publicItem } = item;
+
+            return {
+                ...publicItem,
+                vendor: vendorMap.get(String(vendorId)) || {
+                    name: "PizzaHub Vendor",
+                    businessName: "",
+                    image: "",
+                },
+            };
+        });
+
         return res.status(200).json({
             success: true,
             message: "Menu items retrieved successfully.",
-            data: items,
+            data: menuItems,
             pagination: {
                 totalItems,
                 currentPage,
@@ -93,6 +170,10 @@ const getPublicMenuItems = async (req, res) => {
 };
 
 
+// ========================================
+// GET PUBLIC MENU ITEM BY ID
+// ========================================
+
 const getPublicMenuItemById = async (req, res) => {
     try {
         const { id } = req.params;
@@ -107,20 +188,12 @@ const getPublicMenuItemById = async (req, res) => {
 
         const db = await connectDB();
 
-        // Find only an available menu item
-        const item = await db.collection("menuItems").findOne(
-            {
-                _id: new ObjectId(id),
-                available: true,
-                isAdminHidden: { $ne: true },
-            },
-            {
-                projection: {
-                    vendorId: 0,
-                    imagePublicId: 0,
-                },
-            }
-        );
+        // Find only approved and non-hidden items
+        const item = await db.collection("menuItems").findOne({
+            _id: new ObjectId(id),
+            status: "approved",
+            isAdminHidden: { $ne: true },
+        });
 
         if (!item) {
             return res.status(404).json({
@@ -129,10 +202,27 @@ const getPublicMenuItemById = async (req, res) => {
             });
         }
 
+        // Get vendor information
+        const vendorMap = await getVendorInformation(
+            db,
+            [item.vendorId]
+        );
+
+        const { vendorId, ...publicItem } = item;
+
+        const menuItem = {
+            ...publicItem,
+            vendor: vendorMap.get(String(vendorId)) || {
+                name: "PizzaHub Vendor",
+                businessName: "",
+                image: "",
+            },
+        };
+
         return res.status(200).json({
             success: true,
             message: "Menu item retrieved successfully.",
-            data: item,
+            data: menuItem,
         });
 
     } catch (error) {
@@ -144,6 +234,12 @@ const getPublicMenuItemById = async (req, res) => {
         });
     }
 };
+
+
+// ========================================
+// GET PUBLIC MENU CATEGORIES
+// ========================================
+
 const getPublicMenuCategories = async (req, res) => {
     try {
         const db = await connectDB();
@@ -151,13 +247,16 @@ const getPublicMenuCategories = async (req, res) => {
         const categories = await db.collection("menuItems").distinct(
             "category",
             {
-                available: true,
+                status: "approved",
                 isAdminHidden: { $ne: true },
             }
         );
 
         const sortedCategories = categories
-            .filter(category => typeof category === "string" && category.trim())
+            .filter(
+                (category) =>
+                    typeof category === "string" && category.trim()
+            )
             .sort((a, b) => a.localeCompare(b));
 
         return res.status(200).json({
@@ -175,6 +274,7 @@ const getPublicMenuCategories = async (req, res) => {
         });
     }
 };
+
 
 export {
     getPublicMenuItems,
