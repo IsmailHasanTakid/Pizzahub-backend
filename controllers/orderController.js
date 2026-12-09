@@ -593,10 +593,11 @@ export const getVendorOrders = async (req, res) => {
             collection.countDocuments(query),
         ]);
 
-        // Get customer IDs
+
+        // Get customer IDs and convert them to ObjectId
         const customerIds = [
             ...new Set(orders.map(order => order.customerId).filter(Boolean)),
-        ];
+        ].map(id => new ObjectId(id));
 
         // Find customer information
         const customers = await db.collection("user")
@@ -610,8 +611,9 @@ export const getVendorOrders = async (req, res) => {
             })
             .toArray();
 
+        // Create customer map using string IDs
         const customerMap = new Map(
-            customers.map(customer => [customer._id, customer])
+            customers.map(customer => [customer._id.toString(), customer])
         );
 
         // Attach customer information
