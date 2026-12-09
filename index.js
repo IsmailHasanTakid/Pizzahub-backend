@@ -13,6 +13,9 @@ import vendorOrderRoutes from "./routes/vendorOrderRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
 import { stripeWebhook } from "./controllers/stripeWebhookController.js";
 import subscriptionRoutes from "./routes/subscriptionRoutes.js";
+import profileRoutes from "./routes/profileRoutes.js";
+
+
 
 
 const app = express();
@@ -27,6 +30,8 @@ app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), strip
 
 app.use(express.json());
 
+
+app.use("/api/profile", profileRoutes);
 app.use("/api/subscription", subscriptionRoutes);
 app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
