@@ -11,10 +11,8 @@ import publicMenuRoutes from "./routes/publicMenuRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import vendorOrderRoutes from "./routes/vendorOrderRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
-
-
-
-
+import { stripeWebhook } from "./controllers/stripeWebhookController.js";
+import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 
 
 const app = express();
@@ -25,7 +23,11 @@ app.use(cors({
     credentials: true,
 }));
 
+app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripeWebhook);
+
 app.use(express.json());
+
+app.use("/api/subscription", subscriptionRoutes);
 app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
 app.use("/api/orders", orderRoutes);

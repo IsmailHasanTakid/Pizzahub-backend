@@ -1,4 +1,4 @@
-
+import { ObjectId } from "mongodb";
 import connectDB from "../config/db.js";
 
 const checkMenuLimit = async (req, res, next) => {
@@ -7,7 +7,7 @@ const checkMenuLimit = async (req, res, next) => {
 
         // Find vendor using verified JWT user ID
         const vendor = await db.collection("user").findOne({
-            _id: req.user.sub,
+            _id: new ObjectId(req.user.sub),
         });
 
         if (!vendor) {
@@ -25,19 +25,21 @@ const checkMenuLimit = async (req, res, next) => {
             });
         }
 
-        // Premium vendors have unlimited menu items
-        if (vendor.subscriptionPlan === "premium") {
+        // Premium only if plan is premium AND not expired
+        const isPremium =
+            vendor.subscriptionPlan === "premium" &&
+            vendor.subscriptionExpiresAt &&
+            new Date(vendor.subscriptionExpiresAt) > new Date();
+
+        if (isPremium) {
             return next();
         }
 
         // Count pending and approved menu items
-        const menuCount = await db.collection("menuItems")
-            .countDocuments({
-                vendorId: req.user.sub,
-                status: {
-                    $in: ["pending", "approved"],
-                },
-            });
+        const menuCount = await db.collection("menuItems").countDocuments({
+            vendorId: req.user.sub,
+            status: { $in: ["pending", "approved"] },
+        });
 
         // Free plan allows maximum 3 menu slots
         if (menuCount >= 3) {
@@ -48,7 +50,6 @@ const checkMenuLimit = async (req, res, next) => {
         }
 
         return next();
-
     } catch (error) {
         console.error("Menu Limit Check Failed:", error);
 

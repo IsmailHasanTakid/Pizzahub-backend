@@ -956,13 +956,3 @@ export const getVendorStats = async (req, res) => {
     }
 };
 
-export {
-    createOrder,
-    getMyOrders,
-    getSingleCustomerOrder,
-    cancelCustomerOrder,
-    getVendorOrders,
-    updateOrderStatus,
-
-
-};
