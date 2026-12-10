@@ -17,6 +17,7 @@ const ALLOWED_CATEGORIES = [
 // CREATE MENU ITEM
 // ========================================
 
+
 const createMenuItem = async (req, res) => {
     try {
         const vendorId = getVendorId(req);
@@ -48,17 +49,18 @@ const createMenuItem = async (req, res) => {
             !location.trim() ||
             price === undefined ||
             price === ""
-        )
-            if (!ALLOWED_CATEGORIES.includes(category.trim())) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Please select a valid category.",
-                });
-            }
-        {
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Item name, description, category, price and location are required.",
+            });
+        }
+
+        // Validate category
+        if (!ALLOWED_CATEGORIES.includes(category.trim())) {
+            return res.status(400).json({
+                success: false,
+                message: "Please select a valid category.",
             });
         }
 

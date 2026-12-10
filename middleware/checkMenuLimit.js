@@ -45,6 +45,7 @@ const checkMenuLimit = async (req, res, next) => {
         if (menuCount >= 3) {
             return res.status(403).json({
                 success: false,
+                code: "MENU_LIMIT_REACHED",
                 message: "Free plan allows a maximum of 3 menu items. Upgrade to Premium for unlimited items.",
             });
         }

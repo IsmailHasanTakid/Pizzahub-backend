@@ -13,7 +13,7 @@ import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 import profileRoutes from "./routes/profileRoutes.js";
 import reviewRoutes from "./routes/reviewRoutes.js";
 import { stripeWebhook } from "./controllers/stripeWebhookController.js";
-
+import favoriteRoutes from "./routes/favoriteRoutes.js";
 const app = express();
 
 const allowedOrigins = (process.env.CLIENT_URL || "")
@@ -57,7 +57,13 @@ const ensureIndexes = async () => {
             { orderId: 1, menuItemId: 1, customerId: 1 },
             { unique: true, name: "unique_customer_order_item_review" }
         );
-
+        await db.collection("favorites").createIndex(
+            { customerId: 1, menuItemId: 1 },
+            {
+                unique: true,
+                name: "unique_customer_favorite",
+            }
+        );
         indexesReady = true;
         console.log("Database indexes are ready.");
     } catch (error) {
@@ -89,6 +95,7 @@ app.use("/api/profile", profileRoutes);
 app.use("/api/subscription", subscriptionRoutes);
 app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
+app.use("/api/favorites", favoriteRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/vendor/orders", vendorOrderRoutes);
 app.use("/api/admin", adminRoutes);
