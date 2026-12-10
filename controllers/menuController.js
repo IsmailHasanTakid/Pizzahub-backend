@@ -4,7 +4,14 @@ import connectDB from "../config/db.js";
 import uploadToImgBB from "../utils/imgbbUpload.js";
 import { isPremiumVendor } from "../utils/subscription.js";
 const getVendorId = (req) => req.user?.sub;
-
+const ALLOWED_CATEGORIES = [
+    "Classic Pizzas",
+    "Vegetarian Pizzas",
+    "Meat Lovers",
+    "Specialty / Gourmet Pizzas",
+    "Sides & Appetizers",
+    "Beverages & Desserts",
+];
 
 // ========================================
 // CREATE MENU ITEM
@@ -41,7 +48,14 @@ const createMenuItem = async (req, res) => {
             !location.trim() ||
             price === undefined ||
             price === ""
-        ) {
+        )
+            if (!ALLOWED_CATEGORIES.includes(category.trim())) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please select a valid category.",
+                });
+            }
+        {
             return res.status(400).json({
                 success: false,
                 message: "Item name, description, category, price and location are required.",
@@ -201,11 +215,20 @@ const getMenuItems = async (req, res) => {
             .skip((currentPage - 1) * pageSize)
             .limit(pageSize)
             .toArray();
+        const statusRows = await collection.aggregate([
+            { $match: { vendorId } },
+            { $group: { _id: "$status", count: { $sum: 1 } } },
+        ]).toArray();
+
+        const statusCounts = Object.fromEntries(
+            statusRows.map((row) => [row._id, row.count])
+        );
 
         return res.status(200).json({
             success: true,
             message: "Vendor menu items retrieved successfully.",
             data: items,
+            statusCounts,
             pagination: {
                 totalItems,
                 currentPage,
@@ -361,7 +384,12 @@ const updateMenuItem = async (req, res) => {
                     message: "Please provide a valid category.",
                 });
             }
-
+            if (!ALLOWED_CATEGORIES.includes(category.trim())) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please select a valid category.",
+                });
+            }
             updates.category = category.trim();
         }
 

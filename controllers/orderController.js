@@ -863,39 +863,69 @@ export const updateAdminOrderStatus = async (req, res) => {
 export const getVendorStats = async (req, res) => {
     try {
         const vendorId = req.user.sub;
-
         const db = await connectDB();
 
         const menuCollection = db.collection("menuItems");
         const orderCollection = db.collection("orders");
 
+        // Last 7 days including today
+        const since = new Date();
+        since.setUTCHours(0, 0, 0, 0);
+        since.setUTCDate(since.getUTCDate() - 6);
+
         const [
             totalMenuItems,
             activeMenuItems,
-            pendingOrders,
-            acceptedOrders,
-            isPremium,
+            statusRows,
+            dailyRows,
+            premium,
+            vendor,
         ] = await Promise.all([
             menuCollection.countDocuments({ vendorId }),
+            menuCollection.countDocuments({ vendorId, status: "approved" }),
 
-            menuCollection.countDocuments({
-                vendorId,
-                status: "approved",
-            }),
+            orderCollection.aggregate([
+                { $match: { vendorId } },
+                { $group: { _id: "$status", count: { $sum: 1 } } },
+            ]).toArray(),
 
-            orderCollection.countDocuments({
-                vendorId,
-                status: "pending",
-            }),
+            orderCollection.aggregate([
+                { $match: { vendorId, createdAt: { $gte: since } } },
+                {
+                    $group: {
+                        _id: {
+                            $dateToString: { format: "%Y-%m-%d", date: "$createdAt" },
+                        },
+                        orders: { $sum: 1 },
+                    },
+                },
+            ]).toArray(),
 
-            orderCollection.countDocuments({
-                vendorId,
-                status: "accepted",
-            }),
-
-            // Premium only if plan is premium AND not expired
             isPremiumVendor(db, vendorId),
+
+            db.collection("user").findOne(
+                { _id: new ObjectId(vendorId) },
+                { projection: { subscriptionExpiresAt: 1 } }
+            ),
         ]);
+
+        const ordersByStatus = { pending: 0, accepted: 0, rejected: 0, cancelled: 0 };
+
+        statusRows.forEach((row) => {
+            if (row._id in ordersByStatus) {
+                ordersByStatus[row._id] = row.count;
+            }
+        });
+
+        const dailyMap = new Map(dailyRows.map((row) => [row._id, row.orders]));
+
+        const last7Days = Array.from({ length: 7 }, (_, index) => {
+            const day = new Date(since);
+            day.setUTCDate(since.getUTCDate() + index);
+            const key = day.toISOString().slice(0, 10);
+
+            return { date: key, orders: dailyMap.get(key) || 0 };
+        });
 
         return res.status(200).json({
             success: true,
@@ -903,12 +933,16 @@ export const getVendorStats = async (req, res) => {
             data: {
                 totalMenuItems,
                 activeMenuItems,
-                pendingOrders,
-                acceptedOrders,
-                subscriptionPlan: isPremium ? "premium" : "free",
+                pendingOrders: ordersByStatus.pending,
+                acceptedOrders: ordersByStatus.accepted,
+                ordersByStatus,
+                last7Days,
+                subscriptionPlan: premium ? "premium" : "free",
+                subscriptionExpiresAt: premium
+                    ? vendor?.subscriptionExpiresAt || null
+                    : null,
             },
         });
-
     } catch (error) {
         console.error("Get Vendor Stats Error:", error);
 

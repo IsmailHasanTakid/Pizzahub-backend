@@ -4,6 +4,7 @@ import verifyRole from "../middleware/verifyRole.js";
 import {
     createCheckoutSession,
     getMySubscription,
+    getCheckoutStatus,
 } from "../controllers/subscriptionController.js";
 
 const router = express.Router();
