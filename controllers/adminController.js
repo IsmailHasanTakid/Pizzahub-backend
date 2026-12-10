@@ -2,6 +2,8 @@
 import connectDB from "../config/db.js";
 import { ObjectId } from "mongodb";
 
+import { getUsersMap } from "../utils/userLookup.js";
+
 // Escape special regex characters
 const escapeRegex = (value) => {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1460,6 +1462,73 @@ export const deleteAdminMenuItem = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Failed to delete menu item.",
+        });
+    }
+};
+export const getAllTransactions = async (req, res) => {
+    try {
+        const db = await connectDB();
+
+        const page = Number(req.query.page) || 1;
+        const limit = Number(req.query.limit) || 10;
+        const status = req.query.status;
+
+        if (!Number.isInteger(page) || !Number.isInteger(limit) ||
+            page < 1 || limit < 1 || limit > 50) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination parameters.",
+            });
+        }
+
+        if (status && !["paid", "failed"].includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid transaction status.",
+            });
+        }
+
+        const filter = status ? { status } : {};
+        const collection = db.collection("transactions");
+
+        const [transactions, total, revenueRows] = await Promise.all([
+            collection.find(filter).sort({ createdAt: -1 })
+                .skip((page - 1) * limit).limit(limit).toArray(),
+            collection.countDocuments(filter),
+            collection.aggregate([
+                { $match: { status: "paid" } },
+                { $group: { _id: null, total: { $sum: "$amount" } } },
+            ]).toArray(),
+        ]);
+
+        const vendorMap = await getUsersMap(
+            db,
+            transactions.map((t) => t.vendorId),
+            { name: 1, email: 1, image: 1, businessName: 1 }
+        );
+
+        const data = transactions.map((t) => ({
+            ...t,
+            vendor: vendorMap.get(String(t.vendorId)) || null,
+        }));
+
+        return res.status(200).json({
+            success: true,
+            message: "Transactions fetched successfully.",
+            data,
+            totalRevenue: revenueRows[0]?.total || 0,
+            pagination: {
+                totalTransactions: total,
+                currentPage: page,
+                totalPages: Math.ceil(total / limit),
+                limit,
+            },
+        });
+    } catch (error) {
+        console.error("Get Transactions Error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch transactions.",
         });
     }
 };

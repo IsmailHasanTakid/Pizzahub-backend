@@ -23,6 +23,7 @@ import {
     getOrderStatusHistory,
     getRecentOrders,
     getRecentUsers,
+    getAllTransactions,
     getAdminActivityLogs,
 } from "../controllers/adminController.js";
 import { updateAdminOrderStatus } from "../controllers/orderController.js";
@@ -51,7 +52,7 @@ router.get("/orders", getAllOrders);
 router.get("/orders/:id/status-history", getOrderStatusHistory);
 router.get("/orders/:id", getSingleOrder);
 router.patch("/orders/:id/status", updateAdminOrderStatus);
-
+router.get("/transactions", getAllTransactions);
 
 // ========================================
 // MENU MANAGEMENT

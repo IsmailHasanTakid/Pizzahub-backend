@@ -10,5 +10,5 @@ const router = express.Router();
 
 router.post("/checkout", verifyToken, verifyRole("vendor"), createCheckoutSession);
 router.get("/me", verifyToken, verifyRole("vendor"), getMySubscription);
-
+router.get("/session/:sessionId", verifyToken, verifyRole("vendor"), getCheckoutStatus);
 export default router;

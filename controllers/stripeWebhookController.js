@@ -2,12 +2,15 @@ import { ObjectId } from "mongodb";
 import { stripe } from "../utils/stripe.js";
 import connectDB from "../config/db.js";
 
+const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
+const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+
 export const stripeWebhook = async (req, res) => {
     let event;
 
     try {
         event = stripe.webhooks.constructEvent(
-            req.body, // raw body
+            req.body,
             req.headers["stripe-signature"],
             process.env.STRIPE_WEBHOOK_SECRET
         );
@@ -16,48 +19,89 @@ export const stripeWebhook = async (req, res) => {
     }
 
     try {
-        if (event.type === "checkout.session.completed") {
-            const s = event.data.object;
+        const session = event.data.object;
+        const vendorId = session.metadata?.vendorId;
+        const db = await connectDB();
+        const transactions = db.collection("transactions");
 
-            if (s.payment_status === "paid") {
-                const db = await connectDB();
-                const transactions = db.collection("transactions");
-                const users = db.collection("user");
+        const validVendor = typeof vendorId === "string" && OBJECT_ID.test(vendorId);
 
-                const already = await transactions.findOne({
-                    stripeSessionId: s.id,
-                });
+        // Payment successful
+        if (
+            ["checkout.session.completed", "checkout.session.async_payment_succeeded"]
+                .includes(event.type) &&
+            session.payment_status === "paid" &&
+            validVendor
+        ) {
+            const vendor = await db.collection("user").findOne(
+                { _id: new ObjectId(vendorId), role: "vendor" },
+                { projection: { _id: 1 } }
+            );
 
-                if (!already) {
-                    await transactions.insertOne({
-                        vendorId: new ObjectId(s.metadata.vendorId),
-                        plan: "premium",
-                        amount: s.amount_total / 100,
-                        currency: s.currency,
-                        stripeSessionId: s.id,
-                        stripeSubscriptionId: null,
-                        status: "paid",
-                        createdAt: new Date(),
-                    });
+            if (vendor) {
+                const paidAt = new Date(session.created * 1000);
 
-                    await users.updateOne(
-                        { _id: new ObjectId(s.metadata.vendorId) },
-                        {
-                            $set: {
-                                subscriptionPlan: "premium",
-                                subscriptionExpiresAt: new Date(
-                                    Date.now() + 30 * 24 * 60 * 60 * 1000
-                                ),
-                            },
-                        }
-                    );
-                }
+                await transactions.updateOne(
+                    { stripeSessionId: session.id },
+                    {
+                        $set: {
+                            status: "paid",
+                            amount: session.amount_total / 100,
+                            currency: session.currency,
+                            stripeSubscriptionId: session.subscription || null,
+                        },
+                        $setOnInsert: {
+                            vendorId,
+                            plan: "premium",
+                            stripeSessionId: session.id,
+                            createdAt: paidAt,
+                        },
+                    },
+                    { upsert: true }
+                );
+
+                // Idempotent: same event always gives the same expiry date
+                await db.collection("user").updateOne(
+                    { _id: new ObjectId(vendorId) },
+                    {
+                        $set: {
+                            subscriptionPlan: "premium",
+                            subscriptionExpiresAt: new Date(paidAt.getTime() + THIRTY_DAYS),
+                            updatedAt: new Date(),
+                        },
+                    }
+                );
             }
         }
 
-        res.status(200).json({ received: true });
+        // Payment failed or checkout expired
+        if (
+            ["checkout.session.expired", "checkout.session.async_payment_failed"]
+                .includes(event.type) &&
+            validVendor
+        ) {
+            // $setOnInsert only: never overwrites an existing paid record
+            await transactions.updateOne(
+                { stripeSessionId: session.id },
+                {
+                    $setOnInsert: {
+                        vendorId,
+                        plan: "premium",
+                        amount: (session.amount_total || 0) / 100,
+                        currency: session.currency,
+                        stripeSessionId: session.id,
+                        stripeSubscriptionId: null,
+                        status: "failed",
+                        createdAt: new Date(),
+                    },
+                },
+                { upsert: true }
+            );
+        }
+
+        return res.status(200).json({ received: true });
     } catch (error) {
         console.error("Webhook Processing Error:", error);
-        res.status(500).json({ received: false });
+        return res.status(500).json({ received: false });
     }
 };

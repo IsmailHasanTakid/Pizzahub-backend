@@ -7,6 +7,7 @@ import {
     getMyOrders,
     getSingleCustomerOrder,
     cancelCustomerOrder,
+    getCustomerStats,
 } from "../controllers/orderController.js";
 
 const router = express.Router();
@@ -16,6 +17,8 @@ router.use(verifyRole("customer"));
 
 // Customer order history
 router.get("/my-orders", getMyOrders);
+
+router.get("/stats", getCustomerStats);
 
 // Cancel a pending order
 router.patch("/:id/cancel", cancelCustomerOrder);

@@ -63,13 +63,16 @@ export const updateMyProfile = async (req, res, next) => {
         };
 
         if (name !== undefined) {
-            if (typeof name !== "string" || !name.trim()) {
+            if (
+                typeof name !== "string" ||
+                name.trim().length < 2 ||
+                name.trim().length > 60
+            ) {
                 return res.status(400).json({
                     success: false,
-                    message: "Name is required.",
+                    message: "Name must be between 2 and 60 characters.",
                 });
             }
-
             updateFields.name = name.trim();
         }
 
@@ -100,17 +103,25 @@ export const updateMyProfile = async (req, res, next) => {
             }
 
             if (image) {
+                let parsed;
                 try {
-                    new URL(image);
+                    parsed = new URL(image);
                 } catch {
                     return res.status(400).json({
                         success: false,
                         message: "Please provide a valid image URL.",
                     });
                 }
+
+                if (!["http:", "https:"].includes(parsed.protocol)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Image URL must start with http or https.",
+                    });
+                }
             }
 
-            updateFields.image = image;
+            updateFields.image = image || null;
         }
 
         if (Object.keys(updateFields).length === 1) {

@@ -2,7 +2,7 @@
 import { ObjectId } from "mongodb";
 import connectDB from "../config/db.js";
 import uploadToImgBB from "../utils/imgbbUpload.js";
-
+import { isPremiumVendor } from "../utils/subscription.js";
 const getVendorId = (req) => req.user?.sub;
 
 
@@ -119,9 +119,7 @@ const createMenuItem = async (req, res) => {
 };
 
 
-// ========================================
-// GET VENDOR MENU ITEMS
-// ========================================
+// =========================
 
 const getMenuItems = async (req, res) => {
     try {
@@ -411,7 +409,23 @@ const updateMenuItem = async (req, res) => {
                     message: "Only approved menu items can change availability.",
                 });
             }
+            if (
+                status === "approved" &&
+                existingItem.status === "inactive" &&
+                !(await isPremiumVendor(db, vendorId))
+            ) {
+                const activeCount = await collection.countDocuments({
+                    vendorId,
+                    status: { $in: ["pending", "approved"] },
+                });
 
+                if (activeCount >= 3) {
+                    return res.status(403).json({
+                        success: false,
+                        message: "Free plan allows a maximum of 3 active items. Upgrade to Premium.",
+                    });
+                }
+            }
             updates.status = status;
         }
 

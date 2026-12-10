@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import connectDB from "../config/db.js";
-
+import { getUsersMap } from "../utils/userLookup.js";
+import { isPremiumVendor } from "../utils/subscription.js";
 
 
 export const createOrder = async (req, res) => {
@@ -320,30 +321,16 @@ export const getMyOrders = async (req, res) => {
             db.collection("orders").countDocuments(query),
         ]);
 
-        // Get vendor information for each order
-        const vendorIds = [
-            ...new Set(orders.map(order => order.vendorId).filter(Boolean)),
-        ];
-
-        const vendors = await db.collection("user")
-            .find({
-                _id: { $in: vendorIds },
-            })
-            .project({
-                name: 1,
-                image: 1,
-                businessName: 1,
-                email: 1,
-            })
-            .toArray();
-
-        const vendorMap = new Map(
-            vendors.map(vendor => [vendor._id, vendor])
+        // Get vendor information (handles ObjectId/string mismatch)
+        const vendorMap = await getUsersMap(
+            db,
+            orders.map((order) => order.vendorId),
+            { name: 1, image: 1, businessName: 1, email: 1 }
         );
 
-        const ordersWithVendor = orders.map(order => ({
+        const ordersWithVendor = orders.map((order) => ({
             ...order,
-            vendor: vendorMap.get(order.vendorId) || null,
+            vendor: vendorMap.get(String(order.vendorId)) || null,
         }));
 
         return res.status(200).json({
@@ -398,25 +385,20 @@ export const getSingleCustomerOrder = async (req, res) => {
             });
         }
 
-        // Find vendor information
-        const vendor = await db.collection("user").findOne(
-            { _id: order.vendorId },
-            {
-                projection: {
-                    name: 1,
-                    email: 1,
-                    image: 1,
-                    businessName: 1,
-                },
-            }
-        );
+        // Find vendor information (handles ObjectId/string mismatch)
+        const vendorMap = await getUsersMap(db, [order.vendorId], {
+            name: 1,
+            email: 1,
+            image: 1,
+            businessName: 1,
+        });
 
         return res.status(200).json({
             success: true,
             message: "Order details retrieved successfully.",
             data: {
                 ...order,
-                vendor: vendor || null,
+                vendor: vendorMap.get(String(order.vendorId)) || null,
             },
         });
 
@@ -531,7 +513,6 @@ export const cancelCustomerOrder = async (req, res) => {
 
 
 
-
 export const getVendorOrders = async (req, res) => {
     try {
         const vendorId = req.user.sub;
@@ -593,33 +574,17 @@ export const getVendorOrders = async (req, res) => {
             collection.countDocuments(query),
         ]);
 
-
-        // Get customer IDs and convert them to ObjectId
-        const customerIds = [
-            ...new Set(orders.map(order => order.customerId).filter(Boolean)),
-        ].map(id => new ObjectId(id));
-
-        // Find customer information
-        const customers = await db.collection("user")
-            .find({
-                _id: { $in: customerIds },
-            })
-            .project({
-                name: 1,
-                email: 1,
-                image: 1,
-            })
-            .toArray();
-
-        // Create customer map using string IDs
-        const customerMap = new Map(
-            customers.map(customer => [customer._id.toString(), customer])
+        // Get customer information (handles ObjectId/string mismatch)
+        const customerMap = await getUsersMap(
+            db,
+            orders.map((order) => order.customerId),
+            { name: 1, email: 1, image: 1 }
         );
 
         // Attach customer information
-        const ordersWithCustomer = orders.map(order => ({
+        const ordersWithCustomer = orders.map((order) => ({
             ...order,
-            customer: customerMap.get(order.customerId) || null,
+            customer: customerMap.get(String(order.customerId)) || null,
         }));
 
         return res.status(200).json({
@@ -903,15 +868,13 @@ export const getVendorStats = async (req, res) => {
 
         const menuCollection = db.collection("menuItems");
         const orderCollection = db.collection("orders");
-        const userCollection = db.collection("user");
 
-        // Get menu item statistics
         const [
             totalMenuItems,
             activeMenuItems,
             pendingOrders,
             acceptedOrders,
-            vendor,
+            isPremium,
         ] = await Promise.all([
             menuCollection.countDocuments({ vendorId }),
 
@@ -930,10 +893,8 @@ export const getVendorStats = async (req, res) => {
                 status: "accepted",
             }),
 
-            userCollection.findOne(
-                { _id: vendorId },
-                { projection: { subscriptionPlan: 1 } }
-            ),
+            // Premium only if plan is premium AND not expired
+            isPremiumVendor(db, vendorId),
         ]);
 
         return res.status(200).json({
@@ -944,7 +905,7 @@ export const getVendorStats = async (req, res) => {
                 activeMenuItems,
                 pendingOrders,
                 acceptedOrders,
-                subscriptionPlan: vendor?.subscriptionPlan || "free",
+                subscriptionPlan: isPremium ? "premium" : "free",
             },
         });
 
@@ -957,4 +918,34 @@ export const getVendorStats = async (req, res) => {
         });
     }
 };
+export const getCustomerStats = async (req, res) => {
+    try {
+        const customerId = req.user.sub;
+        const db = await connectDB();
 
+        const rows = await db.collection("orders").aggregate([
+            { $match: { customerId } },
+            { $group: { _id: "$status", count: { $sum: 1 } } },
+        ]).toArray();
+
+        const counts = Object.fromEntries(rows.map((r) => [r._id, r.count]));
+
+        return res.status(200).json({
+            success: true,
+            message: "Customer statistics retrieved successfully.",
+            data: {
+                total: rows.reduce((sum, r) => sum + r.count, 0),
+                pending: counts.pending || 0,
+                accepted: counts.accepted || 0,
+                rejected: counts.rejected || 0,
+                cancelled: counts.cancelled || 0,
+            },
+        });
+    } catch (error) {
+        console.error("Get Customer Stats Error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve customer statistics.",
+        });
+    }
+};
