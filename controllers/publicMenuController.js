@@ -69,18 +69,21 @@ const getVendorInformation = async (db, vendorIds) => {
 // ATTACH VENDOR AND RATING TO ITEMS
 // ========================================
 
+
 const formatPublicItems = async (db, items) => {
     const [vendorMap, ratingsMap] = await Promise.all([
         getVendorInformation(db, items.map((item) => item.vendorId)),
         getRatingsMap(db, items.map((item) => item._id)),
     ]);
 
-    return items.map(({ vendorId, ...item }) => ({
+    return items.map((item) => ({
         ...item,
-        vendor: vendorMap.get(String(vendorId)) || DEFAULT_VENDOR,
+        vendorId: String(item.vendorId),
+        vendor: vendorMap.get(String(item.vendorId)) || DEFAULT_VENDOR,
         rating: ratingsMap.get(String(item._id)) || DEFAULT_RATING,
     }));
 };
+
 
 
 // ========================================

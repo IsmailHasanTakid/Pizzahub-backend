@@ -14,6 +14,22 @@ import profileRoutes from "./routes/profileRoutes.js";
 import reviewRoutes from "./routes/reviewRoutes.js";
 import { stripeWebhook } from "./controllers/stripeWebhookController.js";
 import favoriteRoutes from "./routes/favoriteRoutes.js";
+import addressRoutes from "./routes/addressRoutes.js";
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const app = express();
 
 const allowedOrigins = (process.env.CLIENT_URL || "")
@@ -95,6 +111,7 @@ app.use("/api/profile", profileRoutes);
 app.use("/api/subscription", subscriptionRoutes);
 app.use("/api/public/menu", publicMenuRoutes);
 app.use("/api/menu", menuRoutes);
+app.use("/api/addresses", addressRoutes);
 app.use("/api/favorites", favoriteRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/vendor/orders", vendorOrderRoutes);
