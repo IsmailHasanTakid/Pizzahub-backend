@@ -74,27 +74,86 @@ const createMenuItem = async (req, res) => {
             });
         }
 
-        // Validate images
-        if (!req.files || req.files.length === 0) {
+        // Validate gallery images
+        const uploadedFiles = Array.isArray(req.files) ? req.files : [];
+
+        // Read image URLs sent through FormData
+        let imageUrls = [];
+
+        try {
+            if (req.body.imageUrls) {
+                imageUrls = Array.isArray(req.body.imageUrls)
+                    ? req.body.imageUrls
+                    : JSON.parse(req.body.imageUrls);
+            }
+        } catch {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid image URL data.",
+            });
+        }
+
+        if (
+            !Array.isArray(imageUrls) ||
+            imageUrls.some((url) => typeof url !== "string" || !url.trim())
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide valid image URLs.",
+            });
+        }
+
+        // Clean and validate URLs
+        const cleanImageUrls = imageUrls.map((url) => url.trim());
+
+        const validImageUrls = cleanImageUrls.every((url) => {
+            try {
+                const parsedUrl = new URL(url);
+                return (
+                    parsedUrl.protocol === "http:" ||
+                    parsedUrl.protocol === "https:"
+                );
+            } catch {
+                return false;
+            }
+        });
+
+        if (!validImageUrls) {
+            return res.status(400).json({
+                success: false,
+                message: "Each image URL must be a valid HTTP or HTTPS link.",
+            });
+        }
+
+        // At least one gallery image or URL is required
+        if (uploadedFiles.length === 0 && cleanImageUrls.length === 0) {
             return res.status(400).json({
                 success: false,
                 message: "At least one menu image is required.",
             });
         }
 
-        if (req.files.length > 4) {
+        // Maximum 4 images in total
+        if (uploadedFiles.length + cleanImageUrls.length > 4) {
             return res.status(400).json({
                 success: false,
-                message: "You can upload a maximum of 4 images.",
+                message: "You can add a maximum of 4 images.",
             });
         }
 
-        // Upload images to ImgBB
-        const images = await Promise.all(
-            req.files.map((file) =>
+        // Upload gallery images to ImgBB
+        const uploadedImageUrls = await Promise.all(
+            uploadedFiles.map((file) =>
                 uploadToImgBB(file.buffer)
             )
         );
+
+        // Combine uploaded images and externally provided URLs
+        const images = [
+            ...uploadedImageUrls,
+            ...cleanImageUrls,
+        ];
+
 
         const db = await connectDB();
 

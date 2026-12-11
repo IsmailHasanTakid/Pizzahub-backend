@@ -827,11 +827,21 @@ export const getAllMenuItems = async (req, res) => {
 
             collection.countDocuments(filter),
         ]);
+        const vendorMap = await getUsersMap(
+            db,
+            menuItems.map((item) => item.vendorId),
+            { name: 1, email: 1, image: 1, businessName: 1 }
+        );
+
+        const data = menuItems.map((item) => ({
+            ...item,
+            vendor: vendorMap.get(String(item.vendorId)) || null,
+        }));
 
         return res.status(200).json({
             success: true,
             message: "Menu items fetched successfully.",
-            data: menuItems,
+            data,
             pagination: {
                 totalMenuItems,
                 currentPage: page,

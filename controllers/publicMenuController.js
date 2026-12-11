@@ -10,7 +10,14 @@ const DEFAULT_VENDOR = {
     image: "",
     isPremium: false,
 };
-
+const ALLOWED_CATEGORIES = [
+    "Classic Pizzas",
+    "Vegetarian Pizzas",
+    "Meat Lovers",
+    "Specialty / Gourmet Pizzas",
+    "Sides & Appetizers",
+    "Beverages & Desserts",
+];
 const DEFAULT_RATING = { average: 0, count: 0 };
 
 
@@ -252,24 +259,12 @@ const getPublicMenuItemById = async (req, res) => {
 // GET PUBLIC MENU CATEGORIES
 // ========================================
 
+
 const getPublicMenuCategories = async (req, res) => {
     try {
-        const db = await connectDB();
-
-        const categories = await db.collection("menuItems").distinct(
-            "category",
-            {
-                status: "approved",
-                isAdminHidden: { $ne: true },
-            }
+        const sortedCategories = [...ALLOWED_CATEGORIES].sort(
+            (a, b) => a.localeCompare(b)
         );
-
-        const sortedCategories = categories
-            .filter(
-                (category) =>
-                    typeof category === "string" && category.trim()
-            )
-            .sort((a, b) => a.localeCompare(b));
 
         return res.status(200).json({
             success: true,
@@ -286,6 +281,7 @@ const getPublicMenuCategories = async (req, res) => {
         });
     }
 };
+
 
 
 // ========================================
