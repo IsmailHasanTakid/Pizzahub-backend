@@ -26,3 +26,4 @@ Thumbs.db
 # Editor files
 .vscode/
 .idea/
+.vercel
